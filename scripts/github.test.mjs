@@ -134,3 +134,9 @@ test('合併：Neon、本機、GitHub', async () => {
   assert.deepEqual(list([own('a')], [], hub), ['db:a', 'github:gh-a', 'github:b', 'github:c'])
   assert.deepEqual(list([], [own('a'), own('gh-a')], [hub[0], hub[0]]), ['local:a', 'local:gh-a', 'github:gh-a-2', 'github:gh-a-3'])
 })
+
+test('說明和 README 寫同一件事時，摘要不重複', () => {
+  const repo = { name: 'demo', description: 'AI 試妝：用鏡頭即時試擦口紅、眼影', created_at: '2026-07-01T00:00:00Z', pushed_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/x/demo', topics: [] }
+  const { summary } = toProject(repo, {}, '# 試妝\n\n用電腦或手機的鏡頭，即時試擦口紅、眼影和底妝。')
+  assert.equal(summary, '用電腦或手機的鏡頭，即時試擦口紅、眼影和底妝。')
+})

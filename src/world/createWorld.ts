@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { gsap } from 'gsap'
+import { projects } from '../data'
 import { residents as people } from '../data/residents'
 import { createBirds } from './birds'
 import { createGround } from './ground'
@@ -19,7 +20,7 @@ import { createQuality } from './quality'
 import { behind, blend, newPose, shots, type Shot } from './rig'
 import { createDaylight } from './daylight'
 import { createTrees } from './scenery'
-import { createLand, createOcean, live, R, SEA, sites, surface } from './terrain'
+import { createLand, createOcean, preparePlots, live, R, SEA, sites, surface } from './terrain'
 import type { Frame, Mode, RoomId, Spot } from './types'
 import { createWalk, flatten, type Input } from './walk'
 
@@ -53,12 +54,13 @@ const nameOf = (code: string) => arrows[code] ?? (Object.entries(getSettings().k
 
 export function createWorld(
   canvas: HTMLCanvasElement,
-  { pins, still, onChange, onKeyName }: {
+  { pins, still, onChange, onKeyName, onProject }: {
     pins: () => (HTMLElement | null)[]
     still: boolean
     onChange: (s: WorldState) => void
     /** 地圖、選單這類由介面處理的按鍵 */
     onKeyName: (k: KeyName) => void
+    onProject: (slug: string) => void
   },
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -76,6 +78,7 @@ export function createWorld(
 
   // ── 星球 ──
   const planet = new THREE.Group()
+  preparePlots(projects.length)
   const land = createLand()
   const ocean = createOcean()
   for (const m of [land.material, ocean.material].flat()) m.defines = { ...m.defines, SOLID: '' }
@@ -83,7 +86,7 @@ export function createWorld(
   const ground = createGround(land)
   // 碼頭是和船長聊天、上船的地方，四周留空，鏡頭才不會被樹擋住
   const woods = createTrees(planet, [{ dir: pierSite(ground).dir, radius: 0.26 }])
-  const landmarks = createLandmarks(planet)
+  const landmarks = createLandmarks(planet, projects)
   scene.add(planet)
   const birds = createBirds()
   scene.add(birds.mesh)
@@ -165,7 +168,16 @@ export function createWorld(
     position: (o) => o.copy(w.up).multiplyScalar(walk.radius).addScaledVector(w.forward, 0.27),
     enabled: () => { v.copy(w.up).addScaledVector(w.forward, 0.05).normalize(); return ground.radius(v) < SEA - 0.01 && !walk.open(v) },
   }
-  const spots: Spot[] = [shore, ...sailing.spots, ...residents.spots, ...doorSpots, ...sea.spots, ...weather.spots, ...reactions.spots]
+  /** 第一個專案是天文台，可以走進去；其他專案的房子，推門就打開專案頁 */
+  const houses: Spot[] = landmarks.plots.slice(1).flatMap((p) => {
+    if (!p.slug || !p.door || !p.entry) return []
+    const { slug, door, entry } = p
+    return [{
+      id: `house-${slug}`, label: `看「${projects.find((x) => x.slug === slug)?.title ?? '專案'}」`, position: (o: THREE.Vector3) => o.copy(entry.out),
+      reach: 0.32, pick: [door], action: { type: 'project' as const, slug },
+    }]
+  })
+  const spots: Spot[] = [shore, ...houses, ...sailing.spots, ...residents.spots, ...doorSpots, ...sea.spots, ...weather.spots, ...reactions.spots]
 
   // ── 降落與離開 ──
   /** 燈塔前面的空地，找一個不在水裡的位置 */
@@ -461,7 +473,16 @@ export function createWorld(
       tight = 0
       set({ talking: a.resident, prompt: null })
     } else if (a.type === 'read') set({ exhibit: a.exhibit, prompt: null })
-    else if (a.type === 'enter') {
+    else if (a.type === 'project') {
+      const door = landmarks.plots.find((p) => p.slug === a.slug)?.door
+      if (door) {
+        gsap.to(door.rotation, { y: -1.7, duration: 0.6, ease: 'back.out(1.6)' })
+        gsap.to(door.rotation, { y: 0, duration: 0.7, delay: 2, ease: 'power2.inOut' })
+      }
+      sound.play('door')
+      walk.stop()
+      later(still ? 0 : 420, () => onProject(a.slug))
+    } else if (a.type === 'enter') {
       const leaf = landmarks.doors[a.room]
       sound.play('door')
       gsap.to(leaf.rotation, { y: -1.9, duration: 0.6, ease: 'back.out(1.6)' })
@@ -863,12 +884,12 @@ export function createWorld(
     tell()
 
     const show = onGround ? 0 : Math.max(0, 1 - Math.abs(orbit.stage - 2) * 3.2) * (1 - orbit.zoom)
-    const pinSites = [sites.project, sites.slotA, sites.slotB], pinLift = [0.98, 0.72, 0.72]
     pins().forEach((el, i) => {
       if (!el) return
       // 太空頁只標示得下三塊地，其餘的到星球上看
-      if (!pinSites[i]) { el.style.visibility = 'hidden'; return }
-      v.copy(pinSites[i].dir).multiplyScalar(surface(pinSites[i].dir) + pinLift[i]).applyMatrix4(planet.matrixWorld).project(camera)
+      const plot = landmarks.plots[i]
+      if (!plot || i > 2) { el.style.visibility = 'hidden'; return }
+      v.copy(plot.dir).multiplyScalar(surface(plot.dir) + plot.top).applyMatrix4(planet.matrixWorld).project(camera)
       el.style.transform = `translate(-50%, -100%) translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * innerHeight}px)`
       el.style.opacity = String(show)
       el.style.visibility = show > 0.05 ? 'visible' : 'hidden'

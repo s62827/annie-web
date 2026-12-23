@@ -115,11 +115,18 @@ function webUrl(raw) {
   return ['https:', 'http:'].includes(url.protocol) && url.hostname.includes('.') && !url.username ? url.href : undefined
 }
 
+/** 說明和 README 第一段常常寫同一件事：用到的中文字有一半以上相同，就只留比較完整的 README。只看中文，英文字母太少，不能這樣比 */
+const han = (t) => new Set(t.match(/\p{Script=Han}/gu))
+const sameIdea = (a, b) => {
+  const x = han(a), y = han(b)
+  return x.size > 3 && [...x].filter((c) => y.has(c)).length / x.size > 0.5
+}
+
 export function toProject(repo, languages = {}, readme = '') {
   const description = clean(repo.description)
   const { title, rest } = split(description, repo.name)
   const intro = readmeIntro(readme)
-  const parts = [rest]
+  const parts = [intro && rest && intro.length > rest.length && sameIdea(rest, intro) ? '' : rest]
   // README 常常重複一次說明
   if (intro && !description.includes(intro.replace(/[。.]$/, '')) && !(rest && intro.startsWith(rest.replace(/[。.]$/, '')))) parts.push(intro)
   else if (intro && rest && intro.length > rest.length) parts[0] = intro

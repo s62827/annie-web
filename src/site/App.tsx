@@ -30,7 +30,7 @@ export default function App() {
   const open = projects.find((p) => p.slug === slug)
 
   useEffect(() => {
-    const w = (world.current = createWorld(canvas.current!, { pins: () => pins.current, still: reducedMotion() || getSettings().calm, onChange: setState, onKeyName: (k) => (k === 'map' ? setGuide(true) : setMenu(true)) }))
+    const w = (world.current = createWorld(canvas.current!, { pins: () => pins.current, still: reducedMotion() || getSettings().calm, onChange: setState, onProject: (slug) => go({ project: slug }), onKeyName: (k) => (k === 'map' ? setGuide(true) : setMenu(true)) }))
     w.setStage(stage.current)
     // 網址帶著 ?land 就直接站在島上，方便分享
     if (new URLSearchParams(location.search).has('land')) w.land(true)
@@ -70,7 +70,7 @@ export default function App() {
         onMenu={() => setMenu(true)}
       />
       <div className="s-world" inert={open ? true : undefined}>
-        {down && state && (
+        {down && state && !open && (
           <Hud
             mode={mode} touch={touch} prompt={state.prompt}
             muted={!!talker || !!exhibit || !!state?.contact || guide || menu || state.veil !== null}

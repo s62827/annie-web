@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { projects } from '../data'
 import { residents as people } from '../data/residents'
 import { createCat, createResident, PET_GAP, stroke, type Character, type Petter, type Pose } from './characters'
 import type { Ground } from './ground'
 import { pierSite } from './sea'
-import { mat, offRoad, R, rng, SEA, sites, smooth, type SiteKey } from './terrain'
+import { mat, offRoad, R, rng, SEA, sites, smooth, type SiteKey, builtUp, plotDir, ROOM } from './terrain'
 import type { Frame, Part, Spot, Walker } from './types'
 
 type Blocker = { dir: THREE.Vector3; radius: number }
@@ -104,7 +105,10 @@ export function createResidents(ground: Ground, blockers: Blocker[]): Residents 
   const root = new THREE.Group()
   root.name = 'residents'
   const rand = rng(88)
-  const places = (Object.keys(KEEP) as SiteKey[]).filter((k) => KEEP[k]).map((k) => ({ dir: sites[k].dir, radius: KEEP[k] }))
+  const places = [
+    ...(Object.keys(KEEP) as SiteKey[]).filter((k) => KEEP[k]).map((k) => ({ dir: sites[k].dir, radius: KEEP[k] })),
+    ...builtUp().map((b) => ({ dir: b.dir, radius: 0.158 })).filter((b) => !(Object.keys(KEEP) as SiteKey[]).some((k) => sites[k].dir.angleTo(b.dir) < 0.02)),
+  ]
 
   /** 不在海裡、不在建築或樹上，room 是要多留的空間（弧度） */
   const open = (d: THREE.Vector3, room: number, dry = 0.03) => {
@@ -170,7 +174,9 @@ export function createResidents(ground: Ground, blockers: Blocker[]): Residents 
     return least < Infinity ? best : settleNear(pier.dir)
   }
   const souls: Soul[] = people.map((p) => {
-    const site = sites[p.near].dir
+    // 工地主任和造島師永遠待在還空著的地旁邊，專案變多就跟著搬
+    const free = Math.min(ROOM, Math.max(0, projects.length - 1))
+    const site = p.near === 'slotA' ? plotDir(free) : p.near === 'slotB' ? plotDir(free + 1) : sites[p.near].dir
     const e = new THREE.Vector3(0, 1, 0).cross(site).normalize(), n = new THREE.Vector3().crossVectors(site, e)
     const captain = p.near === 'contact'
     const home = captain ? quay() : settleNear(site.clone().addScaledVector(e, Math.tan(p.east * DEG)).addScaledVector(n, Math.tan(p.north * DEG)).normalize())

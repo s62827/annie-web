@@ -6,7 +6,7 @@ import type { Shot } from './sound'
 import { mat, patch, R, rng, SEA, sites, smooth, type SiteKey } from './terrain'
 import type { Frame, Mode, Part, Spot } from './types'
 
-const ANY: Mode[] = ['orbit', 'walk', 'sail']
+const ANY: Mode[] = ['orbit', 'walk', 'sail'], NEAR: Mode[] = ['walk', 'sail']
 const Y = new THREE.Vector3(0, 1, 0)
 const lerp = THREE.MathUtils.lerp
 /** 往目標靠近，和更新率無關 */
@@ -310,38 +310,50 @@ export function createReactions(landmarks: Landmarks, trees: Trees, play: (name:
     }
   })
   const body = (o: THREE.Object3D, name: string) => o.getObjectByName(name)!
-  const spot = (id: string, label: string, key: SiteKey, pick: THREE.Object3D[], run: (hit?: THREE.Intersection) => void, modes = ANY): Spot => {
+  type Run = (hit?: THREE.Intersection) => void
+  const spot = (id: string, label: string, key: SiteKey, pick: THREE.Object3D[], run: Run, modes = ANY, enabled = () => true): Spot => {
     pick.forEach(front)
-    return { id: `play-${id}`, label, position: (o) => o.copy(sites[key].dir).multiplyScalar(R), reach: 0, pick, modes, action: { type: 'play', run }, enabled: () => id === 'tree' || groups[key].visible }
+    return { id: `play-${id}`, label, position: (o) => o.copy(sites[key].dir).multiplyScalar(R), reach: 0, pick, modes, action: { type: 'play', run }, enabled }
+  }
+  const air = new THREE.MeshBasicMaterial()
+  /** 從太空看，地標只有幾十個像素，用看不見的圓柱當點擊範圍，手指才點得到。走在地上時直接點模型，才不會擋到門 */
+  const landmark = (id: string, label: string, key: SiteKey, g: THREE.Object3D, bodies: THREE.Object3D[], r: number, h: number, run: Run, near = NEAR) => {
+    const area = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 8).translate(0, h / 2, 0), air)
+    area.name = 'reach'
+    area.visible = false
+    g.add(area)
+    const shown = () => { for (let o: THREE.Object3D | null = g; o && o !== root.parent; o = o.parent) if (!o.visible) return false; return true }
+    const far = spot(`${id}-far`, label, key, [area], run, ['orbit'], shown)
+    return near.length ? [spot(id, label, key, bodies, run, near, shown), far] : [far]
   }
   const flag = (i: 0 | 1) => {
     const g = parts.flags[i].parent!
-    return { ...spot(`flag-${i}`, '揮揮旗子', 'project', [body(g, 'plot'), parts.flags[i]], () => { gust[i] = 1; play('pop') }), enabled: () => g.visible }
+    return landmark(`flag-${i}`, '揮揮旗子', 'project', g, [body(g, 'plot'), parts.flags[i]], 0.36, 0.55, () => { gust[i] = 1; play('pop') })
   }
 
   const spots: Spot[] = [
-    spot('lighthouse', '點亮燈塔', 'home', [body(groups.home, 'lighthouse')], () => { beam.left = 10; play('lamp') }),
-    spot('windmill', '推動風車', 'about', [body(groups.about, 'windmill'), parts.blades], () => { wind = Math.min(17, wind + 10); play('mill') }),
-    spot('observatory', '打開圓頂', 'project', [body(groups.project, 'observatory'), parts.dome], () => {
+    ...landmark('lighthouse', '點亮燈塔', 'home', groups.home, [body(groups.home, 'lighthouse')], 0.3, 1.25, () => { beam.left = 10; play('lamp') }),
+    ...landmark('windmill', '推動風車', 'about', groups.about, [body(groups.about, 'windmill'), parts.blades], 0.4, 1.15, () => { wind = Math.min(17, wind + 10); play('mill') }),
+    ...landmark('observatory', '打開圓頂', 'project', groups.project, [body(groups.project, 'observatory'), parts.dome], 0.46, 0.85, () => {
       view.left = 11
       if (!still && view.turn.to - view.turn.x < 2) view.turn.to = ++view.times * Math.PI * 2 + aims[view.times % 3]
       play('dome')
     }),
-    spot('cottage', '敲敲小屋', 'blog', [body(groups.blog, 'cottage')], () => {
+    ...landmark('cottage', '敲敲小屋', 'blog', groups.blog, [body(groups.blog, 'cottage')], 0.34, 0.6, () => {
       home.left = 7
       if (!still) home.queue = Math.min(8, home.queue + 4)
       play('chime')
     }),
-    flag(0), flag(1),
-    spot('tree', '搖搖樹', 'home', trees.meshes, shake),
-    spot('boat', '搖搖船', 'contact', [body(boat, 'hull'), body(boat, 'sail')], () => {
+    ...flag(0), ...flag(1),
+    ...landmark('boat', '搖搖船', 'contact', boat, [], 0.38, 0.75, () => {
       deck.left = 3.4
       if (!still) {
         deck.roll.v = Math.min(1.5, deck.roll.v + 1.1)
         deck.rock.v = Math.max(-0.9, deck.rock.v - 0.6)
       }
       play('bell')
-    }, ['orbit']),
+    }, []),
+    spot('tree', '搖搖樹', 'home', trees.meshes, shake),
   ]
 
   return {

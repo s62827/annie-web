@@ -6,5 +6,53 @@
   "bodies": {},
   "profile": null,
   "residentTopics": [],
-  "github": { "user": "", "pulledAt": null, "projects": [] }
+  "github": {
+    "user": "s62827",
+    "pulledAt": "2026-12-23T07:24:54.253Z",
+    "projects": [
+      {
+        "slug": "beaut",
+        "title": "AI 試妝",
+        "titleLines": [
+          "AI 試妝"
+        ],
+        "summary": "用電腦或手機的鏡頭，即時試擦口紅、眼影和底妝，並由 AI 依膚色與臉型給建議。",
+        "role": "",
+        "period": "2026/07 – 2026/12",
+        "stack": [
+          "JavaScript",
+          "HTML",
+          "CSS"
+        ],
+        "scale": [],
+        "work": [],
+        "challenges": [],
+        "repo": "https://github.com/s62827/Beaut",
+        "language": "JavaScript",
+        "updatedAt": "2026-12-23T07:21:16.000Z"
+      },
+      {
+        "slug": "hair",
+        "title": "AI 髮型試用",
+        "titleLines": [
+          "AI 髮型試用"
+        ],
+        "summary": "用鏡頭即時試看不同的髮型和髮色。所有運算都在瀏覽器裡完成，不需要後端，也不會上傳照片。",
+        "role": "",
+        "period": "2026/10 – 2026/12",
+        "stack": [
+          "JavaScript",
+          "HTML",
+          "CSS"
+        ],
+        "scale": [],
+        "work": [],
+        "challenges": [],
+        "repo": "https://github.com/s62827/hair",
+        "demo": "https://s62827.github.io/hair/",
+        "language": "JavaScript",
+        "updatedAt": "2026-12-23T07:21:16.000Z"
+      }
+    ]
+  }
 }

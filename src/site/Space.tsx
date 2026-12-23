@@ -61,6 +61,11 @@ export function Space({ hidden, pins, onStage, onProject, onMenu, land }: {
           <div className="s-projects">
             <h2>我的專案</h2>
             <p>每個專案是星球上的一座建築，旁邊整好的地留給接下來的作品。</p>
+            {projects.length > 3 && (
+              <ul className="s-more" aria-label="其他專案">
+                {projects.slice(3).map((p) => <li key={p.slug}><button onClick={() => onProject(p.slug)}>{p.title}</button></li>)}
+              </ul>
+            )}
           </div>
         </section>
 

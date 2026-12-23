@@ -137,3 +137,7 @@ html[data-landed] .s-canvas { touch-action: none; }
 .s-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 .s-links a { padding: 9px 22px 10px; border-radius: 24px; background: var(--ink); color: var(--paper); font-size: 17px; font-weight: 600; text-decoration: none; }
 .s-links a:hover { background: var(--coral); }
+/* 畫面上標不下的專案，列在標題下方 */
+.s-more { display: grid; justify-items: start; gap: 6px; margin-top: 20px; }
+.s-more button { padding: 6px 18px 7px; border-radius: 20px; background: var(--paper); color: var(--ink); font-size: 16px; font-weight: 600; }
+.s-more button:hover { background: var(--ink); color: var(--paper); }
