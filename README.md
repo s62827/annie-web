@@ -17,7 +17,7 @@
 | 介面 | React 19、TypeScript、Vite 8 |
 | 3D | Three.js（WebGL），模型與地形由程式生成 |
 | 動畫 | GSAP |
-| 內容 | PostgreSQL（Neon），建置時讀取，產生靜態網頁 |
+| 內容 | `src/content/` 的檔案，加上建置時讀取的 GitHub 公開專案，產生靜態網頁。也可以改接 PostgreSQL（Neon） |
 | 天氣 | Open-Meteo |
 
 ## 開始
@@ -53,7 +53,9 @@ docs          資料庫、資安說明
 
 ## 新增專案
 
-在 Neon 的 `projects` 資料表新增一筆並發布，或編輯 `src/content/projects.ts`，再重新建置。
+在 GitHub 新增一個公開的 repository，並填好說明（Description）。下次建置時，島上會自動多一棟房子，可以走進去看。
+
+要自己寫完整介紹，就編輯 `src/content/projects.ts`；有接 Neon 時，也可以在 `projects` 資料表新增一筆。
 
 ## 資安
 
