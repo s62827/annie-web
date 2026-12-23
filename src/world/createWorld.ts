@@ -972,7 +972,9 @@ export function createWorld(
   canvas.addEventListener('pointerdown', onDown)
   addEventListener('pointermove', onMove, { passive: true })
   addEventListener('pointerup', onUp)
-  const mix = () => { const q = getSettings(); sound.set({ on: q.sound, master: q.master, music: q.music, nature: q.nature, effects: q.effects }) }
+  // 減少動態：系統設定或選單任一個打開就算，切換後立刻生效
+  const system = matchMedia('(prefers-reduced-motion: reduce)')
+  const mix = () => { const q = getSettings(); still = f.still = system.matches || q.calm; sound.set({ on: q.sound, master: q.master, music: q.music, nature: q.nature, effects: q.effects }) }
   const hush = onSettings(mix)
   mix()
   // 趁空檔先把路網準備好，第一次點遠處才不會停頓

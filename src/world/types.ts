@@ -3,6 +3,8 @@ import type * as THREE from 'three'
 /** orbit：外太空看星球（一般網頁捲動）；其餘都是降落之後 */
 export type Mode = 'orbit' | 'landing' | 'walk' | 'sail' | 'inside' | 'tower' | 'leaving'
 export type RoomId = 'home' | 'about' | 'project' | 'blog'
+/** 其他專案的房子，冒號後面是專案的 slug */
+export type HouseId = `house:${string}`
 
 /** 旅人的狀態。座標都在星球的本地空間：up 是所在方向的單位向量，forward 是貼著地面的前方 */
 export interface Walker {

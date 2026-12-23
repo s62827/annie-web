@@ -179,7 +179,7 @@ function Day({ minutes, label, onTime, onWeather }: Omit<SettingsProps, 'onClose
       />
       <div className="w-day-row" role="group" aria-label="天氣">
         {skies.map(([kind, name]) => <button key={kind} className="w-btn w-quiet" onClick={() => onWeather(kind)}>{name}</button>)}
-        {moved && <button className="w-btn" onClick={() => { setMoved(false); onTime(null) }}>回到現在</button>}
+        <button className="w-btn" data-idle={moved ? undefined : ''} onClick={() => { setMoved(false); onTime(null) }}>回到現在</button>
       </div>
     </section>
   )
