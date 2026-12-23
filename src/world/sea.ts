@@ -1367,7 +1367,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
   const moveWhale = (dt: number) => {
     const w = whale
     w.mesh.visible = w.dir.angleTo(visitor) < (SIGHT * 1.5) / R + 0.1
-    if (!w.mesh.visible) return
+    if (!w.mesh.visible) { w.squeezed = w.asked = false; w.wanted = 0; return }
     // 船靠近：潛到船底下
     // 平常用外接圓離得遠遠的；有人請牠噴水時，改用頭、身、尾實際的距離
     let gap = offBoat(w.dir) - WHALE

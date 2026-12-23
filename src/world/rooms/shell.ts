@@ -130,6 +130,7 @@ export function doorway(st: Stage, at: P, ry: number, look: { leaf: string; trim
   const m = st.mark(id)
   const hinge = new THREE.Group()
   hinge.position.set(at[0] - Math.cos(ry) * (W / 2), at[1], at[2] + Math.sin(ry) * (W / 2))
+  hinge.rotation.y = ry
   st.scene.add(hinge)
   const leaf = st.part({ parent: hinge, mark: m })
   leaf.at(W / 2, H / 2 + 0.004, 0.016, {}, (s) => {
@@ -142,7 +143,8 @@ export function doorway(st: Stage, at: P, ry: number, look: { leaf: string; trim
   })
   // 進來時門還沒關上，慢慢闔起來
   m.kick = 1
-  return { mark: m, leaf, W, H, open: (k: number) => { hinge.rotation.y = ry - k * 1.15 }, swing: () => { hinge.rotation.y = ry - Math.min(1, m.kick * 1.25) * 1.15 * (1 - st.uStill.value) } }
+  return { mark: m, leaf, W, H, open: (k: number) => { hinge.rotation.y = ry - k * 1.15 }, /** 往屋外推開：正面看過去就是門板變窄。往屋內轉的話會掃過站在門口的人 */
+    swing: () => { hinge.scale.x = Math.max(0.14, Math.cos(Math.min(1, m.kick * 1.25) * 1.45 * (1 - st.uStill.value))) } }
 }
 
 /** 印刷品常用的假文字行 */
@@ -160,4 +162,53 @@ export function lines(c: CanvasRenderingContext2D, x: number, y: number, w: numb
       p = q + gap * 0.55
     }
   }
+}
+
+/** 牆上的開口：沿牆座標 x0、y0、x1、y1 */
+export type Hole = readonly [x0: number, y0: number, x1: number, y1: number]
+/** 有真窗洞的平牆，從室內看 a 在左、b 在右。top 給每個 x 的牆頂，山牆用。回傳貼牆的座標 */
+export function wall(s: Sculpt, a: readonly [number, number], b: readonly [number, number], y1: number, hex: string, out: string, holes: readonly Hole[] = [], o: { t?: number; y0?: number; top?: (x: number) => number } = {}) {
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ry = Math.atan2(-dz, dx), h = len / 2, t = o.t ?? 0.036, y0 = o.y0 ?? 0
+  const on = { x: (a[0] + b[0]) / 2, z: (a[1] + b[1]) / 2, ry, len }
+  const cuts = (from: number, to: number, extra: number[]) => {
+    const edge = [from, ...extra.filter((v) => v > from && v < to), to].sort((p, q) => p - q), list = [from]
+    for (let i = 1; i < edge.length; i++) { const n = Math.max(1, Math.ceil((edge[i] - edge[i - 1]) / 0.06)); for (let k = 1; k <= n; k++) list.push(edge[i - 1] + ((edge[i] - edge[i - 1]) * k) / n) }
+    return list
+  }
+  const xs = cuts(-h, h, holes.flatMap((q) => [q[0], q[2]])), ys = cuts(y0, y1, holes.flatMap((q) => [q[1], q[3]])), Y = (x: number, y: number) => (o.top ? Math.min(y, o.top(x)) : y)
+  s.at(on.x, 0, on.z, { ry }, (s) => {
+    for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+      const p = xs[i], q = xs[i + 1], u = ys[j], v = ys[j + 1], mx = (p + q) / 2, my = (u + v) / 2
+      if (holes.some((k) => mx > k[0] && mx < k[2] && my > k[1] && my < k[3])) continue
+      s.face(hex, [p, Y(p, u), 0], [q, Y(q, u), 0], [q, Y(q, v), 0], [p, Y(p, v), 0], 1, 1, { vary: 0.012 })
+      s.face(out, [q, Y(q, u), -t], [p, Y(p, u), -t], [p, Y(p, v), -t], [q, Y(q, v), -t], 1, 1, { vary: 0.012 })
+    }
+    for (const [p, u, q, v] of holes) {
+      s.face(C.cream, [p, u, 0], [q, u, 0], [q, u, -t], [p, u, -t]); s.face(C.cream, [q, v, 0], [p, v, 0], [p, v, -t], [q, v, -t])
+      s.face(C.cream, [p, v, 0], [p, u, 0], [p, u, -t], [p, v, -t]); s.face(C.cream, [q, u, 0], [q, v, 0], [q, v, -t], [q, u, -t])
+    }
+    for (const k of [-1, 1]) { const x = k * h; s.face(C.cream, [x, y0, k * -t / 2 - t / 2], [x, y0, k * t / 2 - t / 2], [x, Y(x, y1), k * t / 2 - t / 2], [x, Y(x, y1), k * -t / 2 - t / 2]) }
+  })
+  return on
+}
+/** 把方形窗洞補成圓的，座標在牆面上 */
+export function porthole(s: Sculpt, x: number, y: number, r: number, hex: string, out: string, t = 0.036) {
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2, b = ((i + 1) / 24) * Math.PI * 2
+    const p = (q: number, z: number): P => [x + Math.cos(q) * r, y + Math.sin(q) * r, z], o = (q: number, z: number): P => { const k = r / Math.max(Math.abs(Math.cos(q)), Math.abs(Math.sin(q))); return [x + Math.cos(q) * k, y + Math.sin(q) * k, z] }
+    s.face(hex, p(a, 0), o(a, 0), o(b, 0), p(b, 0)); s.face(out, p(b, -t), o(b, -t), o(a, -t), p(a, -t)); s.face(C.cream, p(b, 0), p(b, -t), p(a, -t), p(a, 0))
+  }
+}
+
+/** 自動換行的文字，英文單字不拆，標點不放行首。回傳寫了幾行 */
+export function write(c: CanvasRenderingContext2D, text: string, x: number, y: number, w: number, lead: number, max: number) {
+  const words = text.match(/[\x21-\x7e]+|\s+|[，。、；：！？」）]|[^\x21-\x7e\s，。、；：！？」）]/gu) ?? [], rows: string[] = []
+  let row = ''
+  for (const q of words) {
+    if (row && c.measureText(row + q).width > w && !/^[，。、；：！？」）]$/u.test(q)) { rows.push(row.trimEnd()); row = q.trimStart() } else row += q
+  }
+  if (row.trim()) rows.push(row)
+  if (rows.length > max) rows[max - 1] = rows[max - 1].slice(0, -1) + '…'
+  rows.slice(0, max).forEach((q, i) => c.fillText(q, x, y + i * lead))
+  return Math.min(max, rows.length)
 }

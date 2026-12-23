@@ -332,7 +332,7 @@ export function createSky() {
   return {
     group: group as THREE.Object3D,
     update({ camera, day, up: upIn, east: eastIn, horizon, planet, cloud, flash, time, still }: SkyInput) {
-      const now = still ? 0 : time
+      const now = time // 減少動態時外面已經把時間停住，歸零反而會讓星星一起閃一下
       const alt = day.sunDir.altitude, malt = day.moonDir.altitude
       camera.updateMatrixWorld()
       camera.matrixWorld.extractBasis(right, over, back)

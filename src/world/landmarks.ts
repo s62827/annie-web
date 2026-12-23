@@ -13,8 +13,10 @@ export type Solid = { dir: THREE.Vector3; radius: number }
 export type Pad = Solid & { top: number }
 /** 蓋房子需要的專案資料。第一個是天文台，其餘照順序分配空地 */
 export type Built = Sign & { slug: string }
-/** 一塊專案用地。slug 是 null 代表還空著；top 是標籤要離地多高 */
-export type Plot = { slug: string | null; dir: THREE.Vector3; group: THREE.Group; door?: THREE.Mesh; entry?: Doorway['entry']; top: number }
+/** 房子的八種外型，室內依這個選 */
+export type Kind = 'greenhouse' | 'clocktower' | 'treehouse' | 'warehouse' | 'bellpavilion' | 'workshop' | 'stonetower' | 'teahouse'
+/** 一塊專案用地。slug 是 null 代表還空著；top 是標籤要離地多高；天文台和空地沒有 kind */
+export type Plot = { slug: string | null; kind?: Kind; /** 配色編號，室內用同一套 */ tone?: number; dir: THREE.Vector3; group: THREE.Group; door?: THREE.Mesh; entry?: Doorway['entry']; top: number }
 
 const C = {
   white: '#fff6ea', coral: '#ef7560', navy: '#2f5c7c', wood: '#b98464', plank: '#d3a37d', stone: '#e6d6d0', paver: '#f4eae0',
@@ -489,7 +491,7 @@ export function createLandmarks(planet: THREE.Group, projects: Built[] = [{ slug
       const { door, top } = build(l, tone, houseGlass.id, p.slug)
       boards.push({ corners: l.sign(-0.29, 0.47, tone.accent), title: p.title, titleLines: p.titleLines, language: p.language })
       l.build(`house-${kind}`)
-      made.set(at, { slug: p.slug, dir: fields[at].dir, group: l.g, door: door.leaf, entry: door.entry, top: top * 1.2 + 0.1 })
+      made.set(at, { slug: p.slug, kind: kind as Kind, tone: look[i].tone, dir: fields[at].dir, group: l.g, door: door.leaf, entry: door.entry, top: top * 1.2 + 0.1 })
     })
     for (const [at, group] of empty) made.set(at, { slug: null, dir: fields[at].dir, group, top: 0.72 })
     for (const at of [...made.keys()].sort((a, b) => a - b)) plots.push(made.get(at)!)

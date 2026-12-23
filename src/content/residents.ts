@@ -36,6 +36,8 @@ export type Resident = {
 }
 
 const p = projects[0]
+/** 阿旗站在第一塊空地旁，隔壁就是最新蓋好的那一棟 */
+const next = projects[projects.length - 1]
 const school = profile.education.map((e) => `${[e.school, e.degree, e.period].filter(Boolean).join('，')}。`)
 const reachable = site.contacts.filter((c) => c.href)
 
@@ -82,7 +84,7 @@ export const residents: Resident[] = [
     hello: '小心腳步！這塊地剛整好，等 Annie 的下一個專案進來蓋。',
     topics: [
       { ask: '接下來要蓋什麼？', answer: ['還沒定案。地基先打好，旗子先插著。', '下次再來，這裡可能就有新房子了。'] },
-      { ask: '隔壁那棟是什麼？', answer: [`那是「${p.title}」，Annie 從 ${p.period.split(' ')[0]} 開始蓋的。`], then: { label: '看完整專案', project: p.slug } },
+      { ask: '隔壁那棟是什麼？', answer: [`那是「${next.title}」${next.period ? `，Annie 從 ${next.period.split(' ')[0]} 開始蓋的` : ''}。`], then: { label: '看完整專案', project: next.slug } },
     ],
     bye: '走路看路，別踢到木樁啊。',
   },

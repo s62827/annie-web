@@ -449,6 +449,7 @@ export function home(): Room {
   let spin = 0, beam = 0.4
   const [ex, ez] = roundAt(-60, 0.4)
   return st.room({
+    inside: (x, z) => Math.hypot(x, z) < 0.51,
     entry: { x: ex, z: ez, heading: 1.1 },
     bounds: { minX: -0.47, maxX: 0.47, minZ: -0.47, maxZ: 0.46 },
     blockers: [

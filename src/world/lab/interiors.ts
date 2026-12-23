@@ -1,10 +1,11 @@
-// /lab.html?part=interiors&room=blog
+// /lab.html?part=interiors&room=blog，或 &room=house:teahouse&slug=beaut 看專案的房子（&tone=2 指定配色，&n=6 指定幾種技術）
 // 其他參數：&still=1 減少動態，&nudge=id 進場後觸發互動，&free=1 可以拖曳鏡頭，&x=0&z=0.2 旅人位置
 import * as THREE from 'three'
 import type { LabPart } from './index'
 import type { Frame, RoomId } from '../types'
-import { createRoom } from '../interiors'
-import { profile } from '../../data'
+import { createHouse, createRoom } from '../interiors'
+import type { Kind } from '../landmarks'
+import { profile, projects, type Project } from '../../data'
 
 const q = new URLSearchParams(location.search)
 
@@ -29,7 +30,11 @@ export default (({ scene, camera, renderer, controls, host }) => {
   // &photos=1 用假檔名測試相框
   if (q.has('photos')) { profile.photos.portrait = 'portrait.png'; profile.photos.mantel = ['a.png', 'b.png', 'c.png'] }
   // 量建立時間：第一次含 JIT 暖機，第二次是熱的
-  const once = () => { const t = performance.now(), r = createRoom(id); return [r, performance.now() - t] as const }
+  const slug = q.get('slug') ?? 'beaut', all = ['TypeScript', 'React', 'PostgreSQL', 'Docker', 'FastAPI', 'LLM API']
+  const sample: Project = { ...(projects.find((p) => p.slug === slug) ?? projects[projects.length - 1]), slug, repo: 'https://github.com/', demo: 'https://example.com/' }
+  if (q.has('n')) sample.stack = all.slice(0, Number(q.get('n')))
+  const make = () => (id.startsWith('house:') ? createHouse(q.has('real') ? projects.find((p) => p.slug === slug)! : sample, id.slice(6) as Kind, q.has('tone') ? Number(q.get('tone')) : undefined) : createRoom(id))
+  const once = () => { const t = performance.now(), r = make(); return [r, performance.now() - t] as const }
   const [first, cold] = once()
   first.dispose()
   const [room, warm] = once()
@@ -105,6 +110,7 @@ export default (({ scene, camera, renderer, controls, host }) => {
       }
       p.x = THREE.MathUtils.clamp(p.x, b.minX, b.maxX)
       p.z = THREE.MathUtils.clamp(p.z, b.minZ, b.maxZ)
+      room.keepIn?.(p)
     }
     if (nudge && waited < 1.2 && (waited += dt) >= 1.2) act(nudge)
     frame.dt = dt

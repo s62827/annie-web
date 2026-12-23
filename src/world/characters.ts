@@ -1041,7 +1041,7 @@ export function createCat(): Petter {
 
   const { root, pose, bones: B } = k.done(CAT, CAT_AREA)
   const rand = rng(77)
-  let move = 0, phase = 0, sit = 0, joy = 0, hopT = 9, waveT = 9, blinkAt = 2, glance = 1, yaw = 0, yawTo = 0, flick = 3
+  let move = 0, phase = 0, sit = 0, joy = 0, hopT = 9, waveT = 9, blinkAt = 2, glance = 1, yaw = 0, yawTo = 0, flick = 3, wag = 0
   let petted = false, pet = 0
   const ease = (dt: number, r: number) => 1 - Math.exp(-dt * r)
   return {
@@ -1096,7 +1096,9 @@ export function createCat(): Petter {
       B.eyes.scale.set(1, Math.max(0.001, (blinkAt < 0.16 ? 0.1 : 1) * (1 - joy)), joy > 0.95 ? 0.001 : 1)
       B.joy.scale.setScalar(Math.max(0.001, joy))
       B.mouth.scale.setScalar(Math.max(0.001, joy * (1 - pet)))
-      const w = time * (1.5 + 2.5 * run), curl = 0.16 + 0.12 * live
+      // 一格一格累加：直接用時間乘速度，速度一變尾巴就會跳
+      wag = (wag + dt * (1.5 + 2.5 * run)) % TAU
+      const w = wag, curl = 0.16 + 0.12 * live
       B.tail1.rotation.set(-0.25 * run - sit * 0.5 + 0.1 - lean + pet * 0.12, 0, Math.sin(w) * curl * (1 - pet * 0.6))
       B.tail2.rotation.set(0.1 + sit * 0.3, 0, Math.sin(w - 0.9) * curl * 1.4)
       B.tail3.rotation.set(0.35 + pet * (0.5 + 0.25 * Math.sin(time * 2.3)), 0, Math.sin(w - 1.8) * curl * 1.8)

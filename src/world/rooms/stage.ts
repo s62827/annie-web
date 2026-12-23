@@ -1,11 +1,12 @@
 // 房間共用的舞台：材質、光暈、火焰、窗景、鏡頭與互動點
 import * as THREE from 'three'
 import { exhibits } from '../../content/exhibits'
-import type { Frame, RoomId, Spot } from '../types'
+import type { Frame, HouseId, RoomId, Spot } from '../types'
 import { ATLAS, bake, Sculpt, seeded, type P } from './sculpt'
+import { walkable, type Walk } from './solid'
 
 export interface Room {
-  id: RoomId
+  id: RoomId | HouseId
   /** 自己的背景與燈光，在室內時取代星球來畫 */
   scene: THREE.Scene
   /** 已經對好的鏡頭 */
@@ -23,6 +24,10 @@ export interface Room {
   stairs?: { seconds: number; path(t: number, out: THREE.Vector3): number }
   /** 爬樓梯時鏡頭跟著升高，0 地面、1 頂端 */
   setLevel?(t: number): void
+  /** 把位置推回走得到的地方，牆和家具都算在內 */
+  keepIn?(p: { x: number; z: number }): void
+  /** 檢查用 */
+  walk?: Walk
   update(f: Frame): void
   dispose(): void
 }
@@ -263,6 +268,8 @@ export class Part extends Sculpt {
   solid = true
   cast = true
   receive = true
+  /** 走路時會不會被擋住 */
+  block = true
   mark: Mark | null = null
   constructor(seed: number, parent: THREE.Object3D, readonly count = 0) {
     // 第一塊是固定家具，用量最大
@@ -312,7 +319,7 @@ export class Stage {
   private photos: THREE.Texture[] = []
   private door: Mark | null = null
 
-  constructor(readonly id: RoomId, draw: (c: CanvasRenderingContext2D) => void) {
+  constructor(readonly id: RoomId | HouseId, draw: (c: CanvasRenderingContext2D) => void, text = '在學證明航海日誌稿A') {
     const cv = document.createElement('canvas')
     cv.width = cv.height = ATLAS
     const c = cv.getContext('2d')!
@@ -328,7 +335,7 @@ export class Stage {
     this.atlas.colorSpace = THREE.SRGBColorSpace
     this.atlas.anisotropy = 4
     // 圓體還沒載入時先用系統字，載好再重畫一次
-    if (!document.fonts.check(FONT(40), '在學證明')) document.fonts.load(FONT(40), '在學證明航海日誌稿A').then((f) => {
+    if (!document.fonts.check(FONT(40), text)) document.fonts.load(FONT(40), text).then((f) => {
       if (!f.length || this.gone) return
       all()
       this.atlas.needsUpdate = true
@@ -539,9 +546,14 @@ export class Stage {
   }
 
   /** 補上共用的欄位 */
-  room(r: Pick<Room, 'entry' | 'bounds' | 'blockers' | 'frameFor' | 'update' | 'stairs' | 'setLevel'> & { dispose?: () => void }): Room {
+  room({ inside, ...r }: Pick<Room, 'entry' | 'bounds' | 'blockers' | 'frameFor' | 'update' | 'stairs' | 'setLevel'> & { dispose?: () => void; inside?: (x: number, z: number) => boolean }): Room {
     r.frameFor(16 / 9)
-    return { ...r, id: this.id, scene: this.scene, view: this.view, spots: this.spots, nudge: this.nudge, dispose: () => { r.dispose?.(); this.dispose() } }
+    this.scene.updateMatrixWorld(true)
+    const b = r.bounds, walk = walkable(
+      this.parts.filter((p) => p !== this.loose && !p.count && p.block).map((p) => ({ geometry: p.mesh.geometry, matrix: p.mesh.matrixWorld })),
+      inside ?? ((x, z) => x > b.minX - 0.03 && x < b.maxX + 0.03 && z > b.minZ - 0.03 && z < b.maxZ + 0.03), r.blockers, r.entry,
+    )
+    return { ...r, walk, keepIn: walk.keepIn, id: this.id, scene: this.scene, view: this.view, spots: this.spots, nudge: this.nudge, dispose: () => { r.dispose?.(); this.dispose() } }
   }
 
   dispose = () => {

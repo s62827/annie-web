@@ -371,6 +371,7 @@ export function project(): Room {
   yaw.rotation.y = targets[0].yaw
   tip.rotation.x = targets[0].tip
   return st.room({
+    inside: (x, z) => Math.hypot(x, z) < 0.51,
     entry: { x: -0.41, z: -0.03, heading: 1.2 },
     bounds: { minX: -0.47, maxX: 0.47, minZ: -0.45, maxZ: 0.46 },
     blockers: [

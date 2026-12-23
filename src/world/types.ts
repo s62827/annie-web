@@ -29,7 +29,7 @@ export interface Frame {
 
 export type Action =
   | { type: 'talk'; resident: string }
-  | { type: 'enter'; room: RoomId }
+  | { type: 'enter'; room: RoomId | HouseId }
   | { type: 'leave' }
   | { type: 'board' }
   | { type: 'pet' }

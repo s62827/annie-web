@@ -305,6 +305,7 @@ export function createResidents(ground: Ground, blockers: Blocker[]): Residents 
       if (talking || Math.abs(a) > 0.5) spun = face(body, talking ? a : a - Math.sign(a) * 0.3, f.dt, 5)
     } else {
       pose.gaze = null
+      if (f.still) body.walking = false
       if (body.walking) {
         to.subVectors(body.goal, body.up)
         const left = body.up.angleTo(body.goal), a = body.bearing(to)
@@ -359,7 +360,7 @@ export function createResidents(ground: Ground, blockers: Blocker[]): Residents 
         b.walking = false
         if (Math.abs(a) > 0.7) spun = face(b, a, f.dt, 4)
       }
-    } else if (b.walking) {
+    } else if (b.walking && !f.still) {
       to.subVectors(b.goal, b.up)
       const a = b.bearing(to)
       spun = face(b, a, f.dt, 5)

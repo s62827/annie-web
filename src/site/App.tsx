@@ -79,7 +79,9 @@ export default function App() {
 
   // 分頁標題跟著現在的狀態走；切到別的分頁時提醒一聲
   useEffect(() => {
-    const place = state?.room && state.room in rooms ? rooms[state.room as keyof typeof rooms].name : null
+    const place = !state?.room ? null
+      : state.room in rooms ? rooms[state.room as keyof typeof rooms].name
+      : `「${projects.find((p) => `house:${p.slug}` === state.room)?.title ?? '專案'}」小屋`
     const name = open ? `${open.title}｜${site.name} 的小行星`
       : mode === 'sail' ? `在 ${site.name} 的小行星上航行`
       : mode === 'tower' ? `在 ${site.name} 的燈塔上看海`

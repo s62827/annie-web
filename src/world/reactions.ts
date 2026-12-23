@@ -93,6 +93,11 @@ export function createReactions(landmarks: Landmarks, trees: Trees, play: (name:
       pull(view.turn, 1.8, 2.5, f.dt)
       pull(view.open, 16, 7, f.dt)
       pull(view.rise, 14, 6, f.dt)
+    } else {
+      // 減少動態時直接回到關好的樣子，不要停在一半
+      for (const k of [view.open, view.rise]) k.x = k.v = k.to = 0
+      view.turn.x = view.turn.to
+      view.turn.v = 0
     }
     act.turn = view.turn.x
     act.open = view.open.x

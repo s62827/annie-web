@@ -3,7 +3,7 @@ import type { Room as Plain } from './interiors'
 
 /** 世界各部分的接點 */
 export { createBalloon, createTraveller } from './characters'
-export { createRoom } from './interiors'
+export { createHouse, createRoom } from './interiors'
 export { createSailing } from './sailing'
 
 /** 燈塔的房間多了旋轉樓梯 */

@@ -7,7 +7,7 @@ import { createGround } from './ground'
 import { createLandmarks } from './landmarks'
 import { createNav, type Leg } from './nav'
 import { orbitFrame, type Tick } from './orbit'
-import { createBalloon, createRoom, createSailing, createTraveller, type Room } from './parts'
+import { createBalloon, createHouse, createRoom, createSailing, createTraveller, type Room } from './parts'
 import { createResidents } from './residents'
 import { createSea, pierSite } from './sea'
 import { getSettings, onSettings, type KeyName } from './settings'
@@ -15,19 +15,20 @@ import { createReactions } from './reactions'
 import { createSky } from './sky'
 import { createSound } from './sound'
 import { taipeiWeather } from './taipei'
-import { createWeather } from './weather'
+import { createWeather, type WeatherKind } from './weather'
 import { createQuality } from './quality'
 import { behind, blend, newPose, shots, type Shot } from './rig'
-import { createDaylight } from './daylight'
+import { createDaylight, taipeiNow } from './daylight'
 import { createTrees } from './scenery'
 import { createLand, createOcean, preparePlots, live, R, SEA, sites, surface } from './terrain'
-import type { Frame, Mode, RoomId, Spot } from './types'
+import type { Frame, HouseId, Mode, RoomId, Spot } from './types'
 import { createWalk, flatten, type Input } from './walk'
 
 /** 介面需要知道的狀態，有變才會通知 React */
 export type WorldState = {
   mode: Mode
-  room: RoomId | null
+  /** 四個地標，或 house: 加上專案代號 */
+  room: RoomId | HouseId | null
   prompt: { id: string; label: string } | null
   veil: string | null
   talking: string | null
@@ -95,7 +96,11 @@ export function createWorld(
   const sea = createSea(ground, land)
   const weather = createWeather(ground)
   weather.avoid(weather.faces())
-  taipeiWeather().then((k) => weather.set(k))
+  // 天氣每 25 分鐘跟台北同步一次；訪客自己選了天氣就不再蓋掉
+  let chosen = false
+  const forecast = () => taipeiWeather().then((k) => { if (!chosen) weather.set(k) })
+  void forecast()
+  const daily = window.setInterval(() => { if (!document.hidden && !chosen) void forecast() }, 25 * 60_000)
   const sound = createSound()
   const reactions = createReactions(landmarks, woods, (n) => sound.play(n))
   planet.add(reactions.root)
@@ -175,8 +180,8 @@ export function createWorld(
     if (!p.slug || !p.door || !p.entry) return []
     const { slug, door, entry } = p
     return [{
-      id: `house-${slug}`, label: `看「${projects.find((x) => x.slug === slug)?.title ?? '專案'}」`, position: (o: THREE.Vector3) => o.copy(entry.out),
-      reach: 0.32, pick: [door], action: { type: 'project' as const, slug },
+      id: `house-${slug}`, label: `進「${projects.find((x) => x.slug === slug)?.title ?? '專案'}」`, position: (o: THREE.Vector3) => o.copy(entry.out),
+      reach: 0.32, pick: [door], action: { type: 'enter' as const, room: `house:${slug}` as const },
     }]
   })
   const spots: Spot[] = [shore, ...houses, ...sailing.spots, ...residents.spots, ...doorSpots, ...sea.spots, ...weather.spots, ...reactions.spots]
@@ -259,22 +264,31 @@ export function createWorld(
       later(6000, once)
     })
   }
-  const built = new Map<RoomId, Room>()
+  const built = new Map<string, Room>()
+  const plotOf = (id: RoomId | HouseId) => landmarks.plots.find((p) => `house:${p.slug}` === id)
+  /** 門、門口與名字：地標和專案的房子用同一套流程進出 */
+  const doorOf = (id: RoomId | HouseId) => {
+    const p = plotOf(id)
+    if (p) return { leaf: p.door!, entry: p.entry!, centre: p.dir, name: projects.find((x) => x.slug === p.slug)?.title ?? '' }
+    const k = id as RoomId
+    return { leaf: landmarks.doors[k], entry: landmarks.entries[k], centre: sites[k].dir, name: doorNames[k] }
+  }
   let room: Room | null = null
   /** 室內是平的，用 x、z 和朝向就夠了 */
   const at = { x: 0, z: 0, turn: 0, speed: 0, real: 0 }
   let aim: { x: number; z: number; near: number; then?: () => void } | null = null
-  const roomOf = (id: RoomId) => {
-    const r = built.get(id) ?? (createRoom(id) as Room)
+  const roomOf = (id: RoomId | HouseId) => {
+    const p = plotOf(id)
+    const r = built.get(id) ?? ((p?.kind ? createHouse(projects.find((x) => x.slug === p.slug)!, p.kind, p.tone) : createRoom(id as RoomId)) as Room)
     built.set(id, r)
     return r
   }
-  const readyRoom = (id: RoomId) => {
+  const readyRoom = (id: RoomId | HouseId) => {
     const r = roomOf(id)
     r.frameFor(innerWidth / innerHeight)
     return renderer.compileAsync(r.scene, r.view)
   }
-  const enterRoom = (id: RoomId) => {
+  const enterRoom = (id: RoomId | HouseId) => {
     room = roomOf(id)
     Object.assign(at, { x: room.entry.x, z: room.entry.z, turn: room.entry.heading, speed: 0 })
     aim = null
@@ -290,12 +304,13 @@ export function createWorld(
     room = null
     planet.add(traveller.root)
     if (id) {
-      const out = doorSpots.find((p) => p.id === `door-${id}`)!.position(v).clone().normalize()
+      const { entry, centre } = doorOf(id)
+      const out = entry.out.clone().normalize()
       // 站到台階外面一點，鏡頭才有空間
-      out.addScaledVector(u.subVectors(out, sites[id].dir).normalize(), 0.05).normalize()
+      out.addScaledVector(u.subVectors(out, centre).normalize(), 0.05).normalize()
       traveller.pet?.(false)
       s.petting = false
-      walk.place(out, u.subVectors(out, sites[id].dir))
+      walk.place(out, u.subVectors(out, centre))
       // 人背對著門，鏡頭跟在正後方就會在屋子裡：轉到斜後方，選一個看出去沒有牆的角度
       for (const side of [0.95, -0.95, 1.35, -1.35, 1.8, -1.8]) {
         u.copy(w.forward).applyAxisAngle(w.up, side)
@@ -371,14 +386,8 @@ export function createWorld(
     }
     at.x = Math.min(r.bounds.maxX, Math.max(r.bounds.minX, at.x))
     at.z = Math.min(r.bounds.maxZ, Math.max(r.bounds.minZ, at.z))
-    // 燈塔和天文台是圓的，風車後方有兩面斜牆：依牆的形狀擋住，不能只用方框
-    if (r.id === 'home' || r.id === 'project') {
-      const d = Math.hypot(at.x, at.z)
-      if (d > 0.462) { at.x *= 0.462 / d; at.z *= 0.462 / d }
-    } else if (r.id === 'about' && at.z < -0.2) {
-      const wide = 0.57 - 0.21 * ((-0.2 - at.z) / 0.26) - 0.075
-      at.x = Math.min(wide, Math.max(-wide, at.x))
-    }
+    // 依房間真正的牆形擋住
+    r.keepIn?.(at)
     const covered = Math.hypot(at.x - bx, at.z - bz) / Math.max(dt, 1e-3)
     at.real += (Math.min(covered, at.speed) - at.real) * (1 - Math.exp(-dt * 14))
     // 被家具卡住就停下來，直接做原本要做的事
@@ -511,7 +520,7 @@ export function createWorld(
 
   const run = (spot: Spot, hit?: THREE.Intersection) => {
     const a = spot.action
-    if (room && (a.type === 'read' || a.type === 'leave')) room.nudge(spot.id)
+    if (room && ['read', 'leave', 'project', 'link'].includes(a.type)) room.nudge(spot.id)
     if (a.type === 'read') sound.play('page')
     if (a.type === 'play') {
       a.run(hit)
@@ -526,23 +535,16 @@ export function createWorld(
       tight = 0
       set({ talking: a.resident, prompt: null })
     } else if (a.type === 'read') set({ exhibit: a.exhibit, prompt: null })
-    else if (a.type === 'project') {
-      const door = landmarks.plots.find((p) => p.slug === a.slug)?.door
-      if (door) {
-        gsap.to(door.rotation, { y: -1.7, duration: 0.6, ease: 'back.out(1.6)' })
-        gsap.to(door.rotation, { y: 0, duration: 0.7, delay: 2, ease: 'power2.inOut' })
-      }
-      sound.play('door')
-      walk.stop()
-      later(still ? 0 : 420, () => onProject(a.slug))
-    } else if (a.type === 'enter') {
-      const leaf = landmarks.doors[a.room]
+    else if (a.type === 'project') onProject(a.slug)
+    else if (a.type === 'link') window.open(a.url, '_blank', 'noopener,noreferrer')
+    else if (a.type === 'enter') {
+      const { leaf, entry, name } = doorOf(a.room)
       sound.play('door')
       gsap.to(leaf.rotation, { y: -1.9, duration: 0.6, ease: 'back.out(1.6)' })
       gsap.to(leaf.rotation, { y: 0, duration: 0.7, delay: 2.2, ease: 'power2.inOut' })
       walk.ghost = true
-      walk.goTo(landmarks.entries[a.room].in, 0.004)
-      later(still ? 0 : 350, () => through(doorNames[a.room], () => { walk.ghost = false; walk.stop(); enterRoom(a.room) }, () => readyRoom(a.room)))
+      walk.goTo(entry.in, 0.004)
+      later(still ? 0 : 350, () => through(name, () => { walk.ghost = false; walk.stop(); enterRoom(a.room) }, () => readyRoom(a.room)))
     } else if (a.type === 'climb') goStairs(a.up)
     else if (a.type === 'tower') {
       sound.play('door')
@@ -753,10 +755,14 @@ export function createWorld(
         live.uCore.value.set(0, 0, -1e6)
         live.uWho.value.w = 0
         room.update(f)
+        const now_ = clock.read()
+        s.minutes = Math.floor(now_.minutes)
+        s.label = now_.label
+        s.dark = now_.dark
         const p = s.exhibit || s.veil || climb.busy || s.petting ? null : nearest()
         s.prompt = p ? { id: p.id, label: p.label } : null
         if (at.speed > 0.1) s.moved = true
-        ear.mode = 'inside'; ear.room = s.room; ear.night = f.night; ear.rain = weather.state.rain; ear.height = 0; ear.seaNear = 0
+        ear.mode = 'inside'; ear.room = s.room && s.room in doorNames ? (s.room as RoomId) : null; ear.night = f.night; ear.rain = weather.state.rain; ear.height = 0; ear.seaNear = 0
         sound.scene(ear)
         if ((climb.busy || at.real > 0.08) && (paces += at.speed * dt) > 0.09) { paces = 0; sound.step('wood') }
         tell()
@@ -933,7 +939,7 @@ export function createWorld(
       balloon.root.quaternion.copy(traveller.root.quaternion)
       balloon.update(dt, time)
     }
-    ear.mode = s.mode; ear.room = s.room; ear.night = day.night; ear.rain = wx.rain
+    ear.mode = s.mode; ear.room = s.room && s.room in doorNames ? (s.room as RoomId) : null; ear.night = day.night; ear.rain = wx.rain
     ear.height = onGround ? 1 - k : 1
     ear.seaNear = onGround ? Math.max(0, 1 - (walk.radius - SEA) / 0.12) : 0.25
     sound.scene(ear)
@@ -1007,10 +1013,11 @@ export function createWorld(
     endTalk,
     /** 撥動時鐘，null 是回到現在 */
     setClock(minutes: number | null) {
-      const now = (s.minutes - clock.offset + 2880) % 1440
+      // 直接問時鐘，不用畫面上的數字：在室內時畫面數字不會每格更新
+      const now = Math.floor(taipeiNow())
       clock.setOffset(minutes === null ? 0 : minutes - now)
     },
-    setWeather: weather.set,
+    setWeather(kind: WeatherKind) { chosen = true; weather.set(kind) },
     get fps() { return quality.fps },
     travelTo(id: string) {
       const p = spots.find((x) => x.id === id || x.id === `door-${id}`)
@@ -1048,6 +1055,7 @@ export function createWorld(
       gone = true
       gsap.ticker.remove(tick)
       timers.forEach(clearTimeout)
+      clearInterval(daily)
       gsap.killTweensOf([orbit, flight, ring.scale, ring.material])
       built.forEach((r) => r.dispose())
       quality.dispose()
