@@ -314,7 +314,7 @@ export function createWorld(
         top = Math.max(top, high)
       }
     })
-    return { dir: p.dir, core, top, wide: wide + 0.004, bare, solids: walls.filter((b) => b.dir.angleTo(p.dir) < wide + 0.02), k: 0, near: 9, wait: 0 }
+    return { dir: p.dir, core, top, wide: wide + 0.004, bare, solids: walls.filter((b) => b.dir.angleTo(p.dir) < wide + 0.02), k: 0, near: 9, wait: 0, hit: false }
   })
   const seen = new THREE.Vector3(), ordered = [...homes]
   /** 鏡頭在屋子裡，或鏡頭到人之間隔著屋子 */
@@ -329,10 +329,15 @@ export function createWorld(
     }
     return false
   }
+  let look4 = 0
   const clearView = (dt: number, on: boolean) => {
+    look4++
     for (const h of homes) {
       h.near = h.dir.angleTo(w.up)
-      const hit = on && h.near < 0.7 && (covers(h, cam.pos, h.k ? 0.01 : 0) || covers(h, want.pos, h.k ? 0.01 : 0))
+      // 每四格檢查一次就夠了
+      if (!on) h.hit = false
+      else if (look4 % 4 === 0) h.hit = h.near < 0.7 && (covers(h, cam.pos, h.k ? 0.01 : 0) || covers(h, want.pos, h.k ? 0.01 : 0))
+      const hit = h.hit
       h.wait = hit ? 0.25 : h.wait - dt
       h.k = !on || still ? +(hit || (on && h.wait > 0)) : Math.min(1, Math.max(0, h.k + (h.wait > 0 ? dt / 0.22 : -dt / 0.3)))
       for (const o of h.bare) o.layers.set(h.k > 0.4 ? 31 : 0)

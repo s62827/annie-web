@@ -196,9 +196,10 @@ const haze = (s: Shader) => {
     .replace('#include <common>', '#include <common>\nuniform vec3 uCore, uAir; uniform vec4 uWho, uGone[2], uGoneK;')
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       #ifndef SOLID
-      vec2 g = mod(floor(gl_FragCoord.xy), 4.);
-      float d = mod(g.x * 5. + g.y * 7. + mod(g.x * g.y, 3.) * 3., 16.) / 16.;
+      // 沒有房子要淡出、也不在主角前面時，完全不用算
       if (uGoneK.x > 0. || uGoneK.z > 0.) {
+        vec2 g = mod(floor(gl_FragCoord.xy), 4.);
+        float d = mod(g.x * 5. + g.y * 7. + mod(g.x * g.y, 3.) * 3., 16.) / 16.;
         vec3 q = -vViewPosition - uCore; float len = length(q);
         if (uGoneK.x > d && len > uGoneK.y && dot(q, uGone[0].xyz) > len * uGone[0].w) discard;
         if (uGoneK.z > d && len > uGoneK.w && dot(q, uGone[1].xyz) > len * uGone[1].w) discard;
@@ -210,6 +211,8 @@ const haze = (s: Shader) => {
           // 越靠近鏡頭，讓開的範圍越大，樹貼到臉上時才不會佔滿畫面
           float wide = uWho.w * mix(3.4, 1., smoothstep(.2, .82, depth));
           float keep = smoothstep(wide * .6, wide, off) + smoothstep(.74, .92, depth);
+          vec2 g = mod(floor(gl_FragCoord.xy), 4.);
+          float d = mod(g.x * 5. + g.y * 7. + mod(g.x * g.y, 3.) * 3., 16.) / 16.;
           if (keep < d + .03) discard;
         }
       }
