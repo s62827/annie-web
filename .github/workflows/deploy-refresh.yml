@@ -1,0 +1,39 @@
+# 每天重新建置網站一次，讓新的 GitHub 專案和 Neon 內容自動出現。
+# 需要在 repository 的 Settings > Secrets and variables > Actions 新增 DEPLOY_HOOK_URL，沒有設定就不做事。
+# 這裡只送出一個請求，沒有使用任何第三方 action，也不需要讀取程式碼，所以不給權限。
+name: 重新建置網站
+
+on:
+  schedule:
+    - cron: '17 19 * * *' # 台北時間每天 03:17
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 呼叫部署平台
+        shell: bash
+        env:
+          HOOK: ${{ secrets.DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::notice::沒有設定 DEPLOY_HOOK_URL，這次不重新建置。"
+            exit 0
+          fi
+          if [[ "$HOOK" != https://* ]]; then
+            echo "::error::DEPLOY_HOOK_URL 要以 https:// 開頭。"
+            exit 1
+          fi
+          if ! curl --silent --fail --proto '=https' --max-time 30 --retry 3 --retry-delay 5 --request POST --output /dev/null "$HOOK"; then
+            echo "::error::部署平台沒有接受請求，請檢查 deploy hook 是否還有效。"
+            exit 1
+          fi
+          echo "::notice::已要求重新建置。"
