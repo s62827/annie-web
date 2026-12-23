@@ -86,10 +86,10 @@ function App() {
       {open === 'guide' && (
         <Guide
           residents={residents} met={met} places={rooms} onClose={() => setOpen(null)}
-          onGo={(to) => { setOpen(null); if ('resident' in to) setWho(to.resident); travel('walk', 'resident' in to ? `去找${residents.find((r) => r.id === to.resident)!.name}` : `去${rooms[to.room].name}`) }}
+          onGo={(to) => { setOpen(null); if ('resident' in to) setWho(to.resident); travel('walk', 'resident' in to ? `去找${residents.find((r) => r.id === to.resident)!.name}` : 'house' in to ? '去看房子' : `去${rooms[to.room].name}`) }}
         />
       )}
-      {open === 'settings' && <Settings onClose={() => setOpen(null)} minutes={1025} label="黃昏" onTime={() => {}} onWeather={() => {}} />}
+      {open === 'settings' && <Settings onClose={() => setOpen(null)} sky shifted={false} minutes={1025} label="黃昏" onTime={() => {}} onWeather={() => {}} />}
       <Veil active={!!veil} label={veil} />
     </>
   )

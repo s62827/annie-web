@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { exhibits } from '../../content/exhibits'
 import type { Frame, HouseId, RoomId, Spot } from '../types'
 import { ATLAS, bake, Sculpt, seeded, type P } from './sculpt'
-import { walkable, type Walk } from './solid'
+import { BODY, walkable, type Walk } from './solid'
 
 export interface Room {
   id: RoomId | HouseId
@@ -83,7 +83,7 @@ function skin(map: THREE.Texture, u: { chan: THREE.IUniform; mark: THREE.IUnifor
 
 /** 加法混合的小光點：光暈、星芒、灰塵、火星、螢火蟲，全部一次畫完 */
 export const SOFT = 0, STAR = 1, DOT = 2
-export const HOLD = 0, WINK = 1, DUST = 2, SPARK = 3, FLY = 4, TWINKLE = 5
+export const HOLD = 0, WINK = 1, DUST = 2, SPARK = 3, FLY = 4, TWINKLE = 5, BURST = 6
 class Glows {
   private a: number[] = []
   private c: number[] = []
@@ -97,7 +97,7 @@ class Glows {
     this.f.push(o.shape ?? SOFT, o.chan ?? 0, o.phase ?? 0)
     this.m.push(o.move ?? HOLD, o.sx ?? 0, o.sy ?? 0, o.speed ?? 1)
   }
-  build(time: THREE.IUniform, chan: THREE.IUniform, still: THREE.IUniform) {
+  build(time: THREE.IUniform, chan: THREE.IUniform, still: THREE.IUniform, burst: THREE.IUniform) {
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     g.setAttribute('iAt', new THREE.InstancedBufferAttribute(new Float32Array(this.a), 4))
@@ -106,11 +106,11 @@ class Glows {
     g.setAttribute('iMove', new THREE.InstancedBufferAttribute(new Float32Array(this.m), 4))
     g.instanceCount = this.a.length / 4
     const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      uniforms: { uTime: time, uChan: chan, uStill: still },
+      uniforms: { uTime: time, uChan: chan, uStill: still, uBurst: burst },
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: /* glsl */ `
         attribute vec4 iAt, iMove; attribute vec3 iCol, iFx;
-        uniform float uTime, uChan[4], uStill;
+        uniform float uTime, uChan[4], uStill; uniform vec4 uBurst;
         varying vec2 vP; varying vec3 vC; varying float vS;
         void main() {
           vec3 p = iAt.xyz; float t = uTime, k = 1., grow = 1., ph = iFx.z;
@@ -129,6 +129,10 @@ class Glows {
             float a = t * .5 * iMove.w + ph * 50.;
             p += vec3(sin(a) + .5 * sin(a * 2.3), .7 * sin(a * 1.3 + 1.), cos(a * .8)) * iMove.y;
             k = max(pow(.5 + .5 * sin(t * 1.4 * iMove.w + ph * 60.), 3.), uStill * .7);
+          } else if (iMove.x == 6.) { // 按到東西時，從那裡迸開的星星
+            float l = clamp(uBurst.w, 0., 1.), e = 1. - (1. - l) * (1. - l) * (1. - l);
+            p = uBurst.xyz + vec3(cos(ph * 6.2832), sin(ph * 6.2832), 0.) * (.02 + iMove.y * e * (1. - uStill)) - vec3(0., .035 * l * l, 0.);
+            k = uBurst.w < 1. ? smoothstep(1., .45, l) : 0.; grow = k * (.6 + .6 * sin(l * 3.1416));
           } else if (iMove.x == 5.) k = .7 + .3 * sin(t * (1. + ph * 2.) + ph * 60.);
           vec4 mv = modelViewMatrix * vec4(p, 1.);
           // 大光暈往鏡頭推，透視縮放一起補償，看起來位置不變
@@ -406,9 +410,19 @@ export class Stage {
     this.spot('door', '出門', parts, at, reach, { type: 'leave' })
   }
 
+  /** 迸開的位置與進度（0 剛按下，1 結束） */
+  private uBurst = { value: new THREE.Vector4(0, 0, 0, 1) }
   nudge = (id: string) => {
     const m = this.marks.get(id)
     if (!m) return
+    // 爐火和貓有自己的反應；門要走了，不用
+    const spot = this.spots.find((x) => x.id === id)
+    if (spot && spot.action.type === 'play' && id !== 'fire' && id !== 'cat' && spot.pick.length) {
+      const box = new THREE.Box3()
+      for (const o of spot.pick) box.expandByObject(o)
+      const c = box.getCenter(new THREE.Vector3())
+      this.uBurst.value.set(c.x, c.y, Math.min(box.max.z, c.z + 0.08) + 0.01, 0)
+    }
     m.kick = 1
     m.hook?.()
   }
@@ -438,7 +452,8 @@ export class Stage {
       m.lo = box.min.x * 0.55 + box.min.y - 0.04
       m.hi = box.max.x * 0.55 + box.max.y + 0.04
     }
-    this.scene.add(this.glow.build(this.uTime, this.uChan, this.uStill))
+    for (let i = 0; i < 16; i++) this.glow.add(0, 0, 0, i % 2 ? 0.026 : 0.0065, ['#fff1b8', '#ffd27a', '#ffffff', '#ffb39a'][i % 4], 1.5, { shape: i % 2 ? STAR : DOT, move: BURST, phase: (i + (i % 3) * 0.2) / 16, sx: 0.075 + (i % 3) * 0.022 })
+    this.scene.add(this.glow.build(this.uTime, this.uChan, this.uStill, this.uBurst))
   }
 
   /** 每幀共用的部分：時間、掃光、餘勁。回傳這一幀動畫該前進的秒數 */
@@ -447,6 +462,7 @@ export class Stage {
     this.time += dt
     this.uTime.value = this.time
     this.uStill.value = f.still ? 1 : 0
+    if (this.uBurst.value.w < 1) this.uBurst.value.w = Math.min(1, this.uBurst.value.w + f.dt / 0.9)
     for (let i = 0; i < this.list.length; i++) {
       const m = this.list[i]
       m.kick = m.kick > 0.002 ? m.kick * Math.exp(-f.dt * (m === this.door ? 1.6 : 2.1)) : 0
@@ -551,7 +567,7 @@ export class Stage {
     this.scene.updateMatrixWorld(true)
     const b = r.bounds, walk = walkable(
       this.parts.filter((p) => p !== this.loose && !p.count && p.block).map((p) => ({ geometry: p.mesh.geometry, matrix: p.mesh.matrixWorld })),
-      inside ?? ((x, z) => x > b.minX - 0.03 && x < b.maxX + 0.03 && z > b.minZ - 0.03 && z < b.maxZ + 0.03), r.blockers, r.entry,
+      inside ?? ((x, z) => x > b.minX - BODY && x < b.maxX + BODY && z > b.minZ - BODY && z < b.maxZ + BODY), r.blockers, r.entry,
     )
     return { ...r, walk, keepIn: walk.keepIn, id: this.id, scene: this.scene, view: this.view, spots: this.spots, nudge: this.nudge, dispose: () => { r.dispose?.(); this.dispose() } }
   }

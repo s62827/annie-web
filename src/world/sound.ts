@@ -6,7 +6,7 @@ import { defaults } from './settings'
 import type { Mode, RoomId } from './types'
 
 export type Ground = 'grass' | 'sand' | 'wood' | 'stone'
-export type Shot = 'door' | 'land' | 'takeoff' | 'splash' | 'thunder' | 'lamp' | 'mill' | 'dome' | 'chime' | 'page' | 'pop' | 'meow' | 'purr' | 'whale' | 'bell'
+export type Shot = 'door' | 'land' | 'takeoff' | 'splash' | 'thunder' | 'lamp' | 'mill' | 'dome' | 'chime' | 'page' | 'pop' | 'meow' | 'purr' | 'whale' | 'bell' | 'stoke'
 export type Volumes = { on: boolean; master: number; music: number; nature: number; effects: number }
 export type SceneSound = { mode: Mode; room: RoomId | null; night: number; rain: number; seaNear: number; height: number }
 
@@ -312,6 +312,17 @@ const shots = {
     make: ({ hiss, rnd }) => {
       const flutter = [rnd() * TAU, rnd() * TAU]
       hiss({ dur: 0.45, f: path(0, 1500, 0.2, 2700, 0.42, 1700), q: 0.6, amp: (t) => (swell(0.13, 0.27)(t) + swell(0.05, 0.2, 0.75)(t - 0.22)) * (0.72 + 0.28 * Math.sin(TAU * 38 * t + flutter[0]) * Math.sin(TAU * 13 * t + flutter[1])) })
+    },
+  },
+  stoke: {
+    len: 2.2, ch: 1, level: -15, wet: 0.15, top: 3600, loose: 0.05,
+    make: ({ hiss, dots, rnd }) => {
+      // 火旺起來的呼呼聲，加上翻動木柴和一連串火星
+      hiss({ kind: 'lowpass', dur: 2.1, f: path(0, 240, 0.6, 620, 2, 260), q: 0.4, amp: swell(0.55, 2.1, 0.55) })
+      dots((add) => {
+        for (const at of [0.05, 0.62, 1.2]) add(at, 0.16, knock([[190, 0.03, 0.5], [420, 0.014, 0.25], [90, 0.05, 0.4]], 0.003))
+        for (let i = 0; i < 26; i++) { const f = 800 + 1700 * rnd(), a = 0.08 + 0.2 * rnd() ** 2; add(0.15 + rnd() ** 1.4 * 1.8, 0.05, knock([[f, 0.003, a], [f * 0.45, 0.007, a * 0.6]], 0.0012)) }
+      })
     },
   },
   pop: {

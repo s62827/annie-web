@@ -73,7 +73,7 @@ export const greenhouse: HouseType = {
     k.toy('can', '澆一下花', [can], [0.05, 0.31], st.marks.get('can'))
     for (let i = 0; i < 8; i++) st.glow.add(0.075, 0.03, 0.29, 0.0032, '#c8f0ff', 0.9, { move: SPARK, phase: i / 8, sx: 0.03, sy: -0.03, speed: 1.6, chan: 1 })
     stool(f, -0.1, 0.33, 0.026, 0.042, C.mint, C.oak)
-    f.at(-0.03, 0, 0.0, {}, (s) => { ringOf(3, 0.012, (x, z, _, i) => s.lathe([[0, 0], [0.018, 0], [0.024, 0.024], [0, 0.02]], 9, BRICK[i], x, i * 0.012, z)) })
+    f.at(0.07, 0, -0.09, {}, (s) => { ringOf(3, 0.012, (x, z, _, i) => s.lathe([[0, 0], [0.018, 0], [0.024, 0.024], [0, 0.02]], 9, BRICK[i], x, i * 0.012, z)) })
 
     // ── 蝴蝶 ──
     const flies = [0, 1, 2].map((i) => { const p = st.part({ mark: i ? st.marks.get('butterfly')! : st.mark('butterfly', false), ao: 0 }); p.solid = p.cast = p.block = false; const hex = [tone.accent, C.gold, '#b9a2e8'][i]; for (const e of [-1, 1]) for (const d of [1, -1]) { const a: P = [0, 0, 0.004 * d], b: P = [e * 0.016, 0.006, 0.012 * d], c: P = [e * 0.011, 0.005, 0]; p.face(hex, [0, 0, 0], a, b, c, 1, 1, { glow: 0.4 }); p.face(hex, c, b, a, [0, 0, 0], 1, 1, { glow: 0.4 }) } p.box(0.0022, 0.0022, 0.016, C.ink); return p.mesh })

@@ -1,6 +1,6 @@
 import { pending, profile } from '../data'
 import { projects, reservedSlots } from '../data'
-import { postIdeas, site } from '../data'
+import { postIdeas, posts, site } from '../data'
 import type { RoomId } from '../world/types'
 
 /** 室內可以點的展品。id 會對應到 interiors.ts 裡的模型 */
@@ -27,9 +27,15 @@ export const exhibits: Exhibit[] = [
   { id: 'docker', room: 'about', name: '貨櫃', title: 'Docker', body: ['打包成可以在客戶主機獨立運行的版本。', '全新安裝和舊版升級都演練過。'] },
 
   { id: 'star-0', room: 'project', name: '最亮的星', title: p.title, body: [p.summary, `${p.period}，${p.role}`], project: p.slug },
-  ...Array.from({ length: reservedSlots }, (_, i) => ({
-    id: `star-${i + 1}`, room: 'project' as const, name: '還沒命名的星', title: '下一個專案', body: ['這顆星還在形成，等 Annie 的下一個作品來命名。'],
-  })),
+  // 後面的星星依序對應其他專案，還沒有專案的就是正在形成的星雲
+  ...Array.from({ length: reservedSlots }, (_, i): Exhibit => {
+    const q = projects[i + 1]
+    return q
+      ? { id: `star-${i + 1}`, room: 'project', name: '旁邊的星', title: q.title, body: [q.summary, q.period].filter(Boolean), project: q.slug }
+      : { id: `star-${i + 1}`, room: 'project', name: '還沒命名的星', title: '下一個專案', body: ['這顆星還在形成，等 Annie 的下一個作品來命名。'] }
+  }),
 
-  ...postIdeas.map((t, i) => ({ id: `book-${i}`, room: 'blog' as const, name: '桌上的稿紙', title: t.title, body: [t.note, '這是暫定題目，文章還沒發表。'] })),
+  ...(posts.length
+    ? posts.slice(0, 3).map((t, i): Exhibit => ({ id: `book-${i}`, room: 'blog', name: '桌上的文章', title: t.title, body: [t.summary, '到部落格可以讀全文。'] }))
+    : postIdeas.map((t, i): Exhibit => ({ id: `book-${i}`, room: 'blog', name: '桌上的稿紙', title: t.title, body: [t.note, '這是暫定題目，文章還沒發表。'] }))),
 ]

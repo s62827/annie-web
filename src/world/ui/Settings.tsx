@@ -9,6 +9,10 @@ export type SettingsProps = {
   /** 台北現在的時間（午夜起算的分鐘）與時段 */
   minutes: number
   label: string
+  /** 沒有 3D 的時候沒有天空可以調，這一段就不出現 */
+  sky: boolean
+  /** 撥過時間或選過天氣，才需要「回到現在」 */
+  shifted: boolean
   /** 撥動時間；null 是回到現在 */
   onTime: (minutes: number | null) => void
   onWeather: (kind: WeatherKind) => void
@@ -30,7 +34,7 @@ const actions: [KeyName, string][] = [
 const nameOf = (k: KeyName) => actions.find(([x]) => x === k)![1]
 
 /** 選單：和島上地圖同一張摺疊的紙，一摺一類設定。改了直接寫進 settings.ts */
-export function Settings({ onClose, minutes, label, onTime, onWeather }: SettingsProps) {
+export function Settings({ onClose, sky, shifted, minutes, label, onTime, onWeather }: SettingsProps) {
   const { ref, close, dropping } = useSheet<HTMLElement>(onClose)
   const s = useSettings()
   const title = useId()
@@ -48,7 +52,7 @@ export function Settings({ onClose, minutes, label, onTime, onWeather }: Setting
           <p role="status">{note || '改了就生效，也會記住。'}</p>
           <button className="w-btn" onClick={close}>收起選單</button>
         </header>
-        <Day minutes={minutes} label={label} onTime={onTime} onWeather={onWeather} />
+        {sky && <Day shifted={shifted} minutes={minutes} label={label} onTime={onTime} onWeather={onWeather} />}
         <div className="w-prefs-folds">
           <section data-area="sound">
             <h3>聲音</h3>
@@ -168,18 +172,17 @@ const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${S
 const skies: [WeatherKind, string][] = [['clear', '晴'], ['cloudy', '多雲'], ['rain', '下雨'], ['storm', '打雷']]
 
 /** 時間與天氣：平常照台北現在的樣子走，也可以撥到別的時刻看看 */
-function Day({ minutes, label, onTime, onWeather }: Omit<SettingsProps, 'onClose'>) {
-  const [moved, setMoved] = useState(false)
+function Day({ shifted, minutes, label, onTime, onWeather }: Omit<SettingsProps, 'onClose' | 'sky'>) {
   return (
     <section className="w-day">
       <h3>台北 {clock(minutes)}，{label}</h3>
       <input
-        type="range" min={0} max={1439} step={5} value={minutes} aria-label="撥動時間" aria-valuetext={`${clock(minutes)}，${label}`}
-        onChange={(e) => { setMoved(true); onTime(Number(e.target.value)) }}
+        type="range" min={0} max={1435} step={5} value={Math.min(1435, Math.round(minutes / 5) * 5)} aria-label="撥動時間" aria-valuetext={`${clock(minutes)}，${label}`}
+        onChange={(e) => onTime(Number(e.target.value))}
       />
       <div className="w-day-row" role="group" aria-label="天氣">
         {skies.map(([kind, name]) => <button key={kind} className="w-btn w-quiet" onClick={() => onWeather(kind)}>{name}</button>)}
-        <button className="w-btn" data-idle={moved ? undefined : ''} onClick={() => { setMoved(false); onTime(null) }}>回到現在</button>
+        <button className="w-btn" data-idle={shifted ? undefined : ''} onClick={() => onTime(null)}>回到現在</button>
       </div>
     </section>
   )

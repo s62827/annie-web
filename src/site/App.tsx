@@ -63,7 +63,8 @@ export default function App() {
   }, [flat])
 
   // 直接打開 ?land 時，世界還沒準備好之前也不要閃過太空頁
-  const [direct] = useState(() => new URLSearchParams(location.search).has('land'))
+  const [asked] = useState(() => new URLSearchParams(location.search).has('land'))
+  const direct = asked && !flat
   const mode = state?.mode ?? (direct ? 'walk' : 'orbit')
   const down = mode !== 'orbit'
   useEffect(() => { if (!down) world.current?.zoom(!!open) }, [open?.slug, down])
@@ -93,6 +94,14 @@ export default function App() {
     document.addEventListener('visibilitychange', show)
     return () => document.removeEventListener('visibilitychange', show)
   }, [open?.slug, mode, down, state?.room])
+
+  // 瀏覽器的上一頁、下一頁也能降落和離開
+  const wantLand = q.has('land')
+  useEffect(() => {
+    if (!state?.ready) return
+    if (wantLand && mode === 'orbit') world.current?.land()
+    else if (!wantLand && down && mode !== 'landing' && mode !== 'leaving') world.current?.leave()
+  }, [wantLand, mode, state?.ready])
 
   const land = () => {
     if (!world.current) return void location.assign('?land')
@@ -143,13 +152,13 @@ export default function App() {
         {state?.contact && <ContactCard contacts={site.contacts} onClose={() => world.current!.closePanel()} />}
         {guide && (
           <Guide
-            residents={residents} met={met} places={rooms} onClose={() => setGuide(false)}
-            onGo={(to) => { setGuide(false); world.current!.go('resident' in to ? to.resident : to.room) }}
+            residents={residents} met={met} places={rooms} houses={projects.slice(1, 15).map(({ slug, title }) => ({ slug, title }))} onClose={() => setGuide(false)}
+            onGo={(to) => { setGuide(false); go({ land: '' }); world.current!.go('resident' in to ? to.resident : 'house' in to ? `house-${to.house}` : to.room) }}
           />
         )}
       </div>
       {menu && <div className="s-world"><Settings
-        onClose={() => setMenu(false)} minutes={state?.minutes ?? 0} label={state?.label ?? ''}
+        onClose={() => setMenu(false)} sky={!flat} shifted={!!state?.shifted} minutes={state?.minutes ?? 0} label={state?.label ?? ''}
         onTime={(m) => world.current!.setClock(m)} onWeather={(k) => world.current!.setWeather(k)}
       /></div>}
       {settings.showFps && <Fps read={() => world.current?.fps ?? 0} />}

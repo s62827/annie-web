@@ -9,7 +9,7 @@ import type { HouseType } from './house'
 const STONE = ['#d9cdc8', '#cbbdba', '#e6dbd4'], TAU = Math.PI * 2
 
 export const clocktower: HouseType = {
-  ink: (t) => ({ board: ['#24384f', '#fff3d6', '#c9d6e4', t.accent], label: ['#fff3d6', '#24384f', '#e3a83f'] }),
+  ink: () => ({ board: ['#24384f', '#fff3d6', '#c9d6e4', '#f3bd58'], label: ['#fff3d6', '#24384f', '#e3a83f'] }),
   build(k) {
     const { st, f, far, tone } = k, W = 0.5, BZ = -0.42, FZ = 0.4, H = 0.72, CY = 0.445, CR = 0.158
     st.shine('#3a3350', '#ffd79a')

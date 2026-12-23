@@ -1,7 +1,9 @@
-import type { ReactNode, RefObject } from 'react'
-import { projects, reservedSlots } from '../data'
-import { postIdeas, site } from '../data'
+import { useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { postIdeas, posts, postUrl, projects, reservedSlots, site } from '../data'
 import { useScenes } from './useScenes'
+
+const shortScreen = matchMedia('(max-height: 480px)')
+const watchShort = (f: () => void) => { shortScreen.addEventListener('change', f); return () => shortScreen.removeEventListener('change', f) }
 
 const nav = ['首頁', '關於', '我的專案', '部落格', '聯絡']
 
@@ -16,6 +18,8 @@ export function Space({ hidden, flat = false, pins, onStage, onProject, onMenu, 
   onMenu: () => void
   land?: ReactNode
 }) {
+  // 橫拿手機時畫面太矮，標籤會蓋到標題，改用清單
+  const short = useSyncExternalStore(watchShort, () => shortScreen.matches)
   const { scenes, track, active, jump } = useScenes(nav.length, onStage)
   const scene = (i: number) => ({
     ref: (el: HTMLElement | null) => { scenes.current[i] = el },
@@ -63,9 +67,9 @@ export function Space({ hidden, flat = false, pins, onStage, onProject, onMenu, 
           <div className="s-projects">
             <h2>我的專案</h2>
             <p>每個專案是星球上的一座建築，旁邊整好的地留給接下來的作品。</p>
-            {(flat || projects.length > 3) && (
-              <ul className="s-more" aria-label="其他專案">
-                {projects.slice(flat ? 0 : 3).map((p) => <li key={p.slug}><button onClick={() => onProject(p.slug)}>{p.title}</button></li>)}
+            {(flat || short || projects.length > 3) && (
+              <ul className="s-more" aria-label={flat || short ? '所有專案' : '其他專案'}>
+                {projects.slice(flat || short ? 0 : 3).map((p) => <li key={p.slug}><button onClick={() => onProject(p.slug)}>{p.title}</button></li>)}
               </ul>
             )}
           </div>
@@ -74,8 +78,17 @@ export function Space({ hidden, flat = false, pins, onStage, onProject, onMenu, 
         <section {...scene(3)}>
           <div className="s-blog">
             <h2>部落格</h2>
-            <p>文章準備中，先放三個暫定題目。</p>
-            <ul>{postIdeas.map((p) => (<li key={p.title}><h3>{p.title}</h3><p>{p.note}</p></li>))}</ul>
+            {posts.length > 0 ? (
+              <>
+                <ul>{posts.slice(0, 3).map((p) => (<li key={p.slug}><h3><a href={postUrl(p.slug)}>{p.title}</a></h3><p>{p.summary}</p></li>))}</ul>
+                {posts.length > 3 && <p><a href="/blog/">看全部 {posts.length} 篇文章</a></p>}
+              </>
+            ) : (
+              <>
+                <p>文章準備中，先放三個暫定題目。</p>
+                <ul>{postIdeas.map((p) => (<li key={p.title}><h3>{p.title}</h3><p>{p.note}</p></li>))}</ul>
+              </>
+            )}
           </div>
         </section>
 

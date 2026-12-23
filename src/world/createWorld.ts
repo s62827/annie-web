@@ -41,6 +41,8 @@ export type WorldState = {
   label: string
   /** 自動前往目的地的途中 */
   going: boolean
+  /** 訪客撥過時間或自己選了天氣 */
+  shifted: boolean
   /** 著色器編譯完成，可以看了 */
   ready: boolean
   petting: boolean
@@ -138,7 +140,7 @@ export function createWorld(
   planet.add(ring)
 
   // ── 狀態 ──
-  const s: WorldState = { mode: 'orbit', room: null, prompt: null, veil: null, talking: null, exhibit: null, contact: false, moved: false, dark: false, minutes: 0, label: '', going: false, ready: false, petting: false }
+  const s: WorldState = { mode: 'orbit', room: null, prompt: null, veil: null, talking: null, exhibit: null, contact: false, moved: false, dark: false, minutes: 0, label: '', going: false, shifted: false, ready: false, petting: false }
   let told = ''
   const tell = () => {
     const now = JSON.stringify(s)
@@ -158,6 +160,8 @@ export function createWorld(
   const euler = new THREE.Euler(), extra = new THREE.Quaternion(), mtx = new THREE.Matrix4(), inv = new THREE.Matrix4()
   const orbitPose = newPose(), want = newPose(), cam = newPose()
   const skyUp = new THREE.Vector3(), skyEast = new THREE.Vector3(), disc = { x: 0, y: -4, r: 3 }
+  let labelWidth: number[] = []
+  const placed: { x: number; y: number; wide: number }[] = []
   const ear = { mode: 'orbit' as Mode, room: null as RoomId | null, night: 0, rain: 0, seaNear: 0, height: 1 }
   let paces = 0, running = false, backing = 0
   const orbitQ = new THREE.Quaternion(), orbitP = new THREE.Vector3()
@@ -224,14 +228,31 @@ export function createWorld(
       onComplete: () => { balloon.root.visible = false; traveller.hop(); sound.play('land'); set({ mode: 'walk' }) },
     })
   }
+  /** 從船上起飛時，高度要從海面算，不是海底 */
+  let fromSea = false
+  /** 放下手邊的事：路線、走到一半的腳步、摸貓、爬樓梯。換場之前都要先做 */
+  const settle = () => {
+    cancel()
+    walk.stop()
+    walk.ghost = false
+    endPet()
+    petGoing = false
+    gazing = playing = 0
+    hop.t = 1
+    gsap.killTweensOf(climb)
+    climb.busy = false
+  }
   const leave = () => {
     if (s.mode === 'orbit' || s.mode === 'landing' || s.mode === 'leaving') return
+    if (busy) return
     if (s.mode === 'inside') return through('', () => { exitRoom(); lift() })
-    if (s.mode === 'tower') { exitTower(); return lift() }
+    if (s.mode === 'tower') return through('', () => { exitTower(); lift() })
     lift()
   }
   const lift = () => {
-    if (s.mode === 'sail') sailing.leave()
+    settle()
+    fromSea = s.mode === 'sail'
+    if (fromSea) sailing.leave()
     set({ mode: 'leaving', prompt: null, talking: null, exhibit: null, contact: false })
     const done = () => { flight.k = 0; traveller.root.visible = balloon.root.visible = false; flight.high = 0; set({ mode: 'orbit' }) }
     gsap.killTweensOf(flight)
@@ -292,6 +313,7 @@ export function createWorld(
     room = roomOf(id)
     Object.assign(at, { x: room.entry.x, z: room.entry.z, turn: room.entry.heading, speed: 0 })
     aim = null
+    gsap.killTweensOf(climb)
     climb.t = 0
     climb.busy = false
     room.setLevel?.(0)
@@ -402,6 +424,15 @@ export function createWorld(
     tight = 0
   }
   let gaze: Spot | null = null, gazing = 0
+  const gazeAt = new THREE.Vector3()
+  /** 正在看海裡的動物：這幾秒內重按或重點，都是再看一次，不會突然變成上船 */
+  let playing = 0
+  const tapped = { x: -999, y: -999 }
+  /** 提示剛換掉時，手指可能還是要按前一個 */
+  let shown: Spot | null = null, former: Spot | null = null, swapped = 0
+  /** 上下船時跳過去，不要直接換位置 */
+  const hop = { pos: new THREE.Vector3(), q: new THREE.Quaternion(), t: 1 }, hopQ = new THREE.Quaternion()
+  const hopOver = () => { if (still) return; hop.pos.copy(traveller.root.position); hop.q.copy(traveller.root.quaternion); hop.t = 0 }
   let petLeft = 0, petGoing = false
   const startPet = () => {
     const pet = residents.petting
@@ -454,6 +485,20 @@ export function createWorld(
     later(700, () => sound.play('purr'))
     later(4200, () => { traveller.pet?.(false); if (s.petting) set({ petting: false }) })
   }
+  /** 撥火：站到爐子旁邊蹲下，用火鉗撥，火旺起來時不要被自己擋住 */
+  const stokeFire = (fire: Spot) => {
+    if (s.petting) return
+    fire.position(v)
+    aim = null
+    const side = at.x > v.x ? 1 : -1, x = v.x + side * 0.1, z = v.z - 0.015
+    gsap.to(at, { x, z, duration: 0.35, ease: 'power2.out' })
+    at.turn = Math.atan2(v.x - x, -0.13)
+    at.speed = at.real = 0
+    set({ petting: true, prompt: null })
+    traveller.pet?.(true, true)
+    later(350, () => sound.play('stoke'))
+    later(2300, () => { traveller.pet?.(false); if (s.petting) set({ petting: false }) })
+  }
   const endPet = () => {
     if (!s.petting) return
     petGoing = false
@@ -466,13 +511,20 @@ export function createWorld(
   // ── 自動前往：走路、叫船、靠岸，一路接到目的地 ──
   const nav = createNav(land, ground, SEA, solids, walk.open)
   let legs: Leg[] = [], stop = 0, arrived: (() => void) | null = null
+  /** 目的地；stall 是船多久沒有更接近下一個點；tries 避免一直重算 */
+  const target = new THREE.Vector3()
+  let stall = 0, closest = 9, tries = 0
   const cancel = () => { legs = []; arrived = null; if (s.going) set({ going: false }) }
   let near_ = 0.012
   /** near 是離目的地多近就算到了（弧度），找人說話時要留一段距離 */
-  const travel = (to: THREE.Vector3, then?: () => void, near = 0.012) => {
+  const travel = (to: THREE.Vector3, then?: () => void, near = 0.012, again = false) => {
     near_ = near
+    tries = again ? tries + 1 : 0
+    stall = 0
+    closest = 9
     const path = nav.route(w.up, to, s.mode === 'sail')
     if (!path) return false
+    target.copy(to)
     legs = path
     stop = 1
     arrived = then ?? null
@@ -480,12 +532,29 @@ export function createWorld(
     step()
     return true
   }
+  /** 上船：先把人移到岸邊夠深的水面，船才會停在旁邊，而不是把人拉到船那裡 */
+  const embark = () => {
+    hopOver()
+    const d = new THREE.Vector3()
+    find: for (let far = 0.03; far < 0.5; far += 0.02)
+      for (let k = 0; k < 12; k++) {
+        const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.52
+        d.copy(w.up).addScaledVector(u.copy(w.forward).applyAxisAngle(w.up, turn), far).normalize()
+        if (ground.radius(d) < SEA - 0.045) { flatten(w.forward.subVectors(d, w.up), d); w.up.copy(d); break find }
+      }
+    sailing.board(w)
+    sound.play('splash')
+    tight = 0
+    stall = 0
+    closest = 9
+    set({ mode: 'sail', prompt: null })
+  }
   /** 開始目前這一段；做完會自己接下一段 */
   const step = () => {
     const leg = legs[0]
     if (!leg) { const then = arrived; cancel(); then?.(); return }
     if (leg.by === 'boat') {
-      if (s.mode !== 'sail') { sailing.board(w); tight = 0; sound.play('splash'); set({ mode: 'sail', prompt: null }) }
+      if (s.mode !== 'sail') embark()
       return
     }
     if (s.mode === 'sail') ashore(leg.points[0])
@@ -494,20 +563,33 @@ export function createWorld(
     walk.goTo(p, stop === leg.points.length - 1 ? (legs.length === 1 ? near_ : 0.012) : 0.03, () => { stop++; step() })
   }
   const ashore = (d: THREE.Vector3) => {
+    hopOver()
     sailing.leave()
     walk.place(d, u.copy(d).addScaledVector(w.forward, 0.2))
     tight = 0
     set({ mode: 'walk' })
   }
   /** 開船時沿著航線轉舵 */
-  const helm = () => {
+  const helm = (dt: number) => {
     const leg = legs[0]
     if (!leg || leg.by !== 'boat') return
     const p = leg.points[stop]
     const last = stop >= leg.points.length - 1
     const left = p ? w.up.angleTo(p) : 0
+    if (left < closest - 0.004) { closest = left; stall = 0 } else stall += dt
+    // 快到岸，或在淺水邊推不動了：能下船就下船，從那裡重新找路；真的過不去就停下來
+    if ((last && legs.length > 1 && left < 0.22) || stall > 2.2) {
+      const dock = legs.length > 1 ? sailing.dockable(w)?.clone() : null
+      if (dock && tries < 4) {
+        const goal = target.clone(), then = arrived ?? undefined
+        ashore(dock)
+        if (!travel(goal, then, near_, true)) cancel()
+        return
+      }
+      if (stall > 5) return cancel()
+    }
     if (!p || left < (last ? 0.055 : 0.07)) {
-      if (!last) return void stop++
+      if (!last) { stop++; closest = 9; return }
       legs.shift()
       stop = 0
       return step()
@@ -525,8 +607,15 @@ export function createWorld(
     if (a.type === 'play') {
       a.run(hit)
       if (room?.id === 'blog' && spot.id === 'cat') return petInside(spot)
+      if (room?.id === 'blog' && spot.id === 'fire') return stokeFire(spot)
+      if (room) sound.play(spot.id === 'lamp' ? 'lamp' : 'pop')
       // 海裡的動物反應要幾秒，鏡頭轉過去才看得到
-      if (spot.reach > 0.45 && (s.mode === 'walk' || s.mode === 'sail')) { gaze = spot; gazing = spot.id === 'whale' ? 6.5 : 3.5 }
+      if (spot.reach > 0.45 && (s.mode === 'walk' || s.mode === 'sail')) {
+        if (gaze !== spot || gazing <= 0) spot.position(gazeAt).normalize()
+        gaze = spot
+        gazing = spot.id === 'whale' ? 6.5 : 3.5
+        playing = gazing
+      }
     }
     else if (a.type === 'talk') {
       walk.stop()
@@ -544,7 +633,8 @@ export function createWorld(
       gsap.to(leaf.rotation, { y: 0, duration: 0.7, delay: 2.2, ease: 'power2.inOut' })
       walk.ghost = true
       walk.goTo(entry.in, 0.004)
-      later(still ? 0 : 350, () => through(name, () => { walk.ghost = false; walk.stop(); enterRoom(a.room) }, () => readyRoom(a.room)))
+      // 開門的瞬間如果改去別的地方，就不進去了
+      later(still ? 0 : 350, () => s.mode !== 'walk' ? void (walk.ghost = false) : through(name, () => { walk.ghost = false; walk.stop(); enterRoom(a.room) }, () => readyRoom(a.room)))
     } else if (a.type === 'climb') goStairs(a.up)
     else if (a.type === 'tower') {
       sound.play('door')
@@ -553,19 +643,8 @@ export function createWorld(
     else if (a.type === 'leave') {
       through('出門', exitRoom)
     } else if (a.type === 'board') {
-      // 從腳下往外找最近的水面，船就停在那裡
-      const d = new THREE.Vector3()
-      find: for (let far = 0.03; far < 0.5; far += 0.02)
-        for (let k = 0; k < 12; k++) {
-          const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.52
-          d.copy(w.up).addScaledVector(u.copy(w.forward).applyAxisAngle(w.up, turn), far).normalize()
-          if (ground.radius(d) < SEA - 0.045) { flatten(w.forward.subVectors(d, w.up), d); w.up.copy(d); break find }
-        }
       cancel()
-      sailing.board(w)
-      sound.play('splash')
-      tight = 0
-      set({ mode: 'sail', prompt: null })
+      embark()
     }
     else if (a.type === 'dock') {
       const to = sailing.dockable(w)?.clone()
@@ -581,6 +660,7 @@ export function createWorld(
     else here.copy(w.up).multiplyScalar(walk.radius)
     for (const p of all()) {
       if (!p.reach || !usable(p)) continue
+      if (playing > 0 && !room && p.action.type !== 'play') continue
       p.position(v)
       if (room) v.y = 0
       u.copy(here)
@@ -591,7 +671,9 @@ export function createWorld(
   }
   const act = () => {
     if (s.mode === 'tower' && !s.veil) { sound.play('door'); return through('回到塔裡', fromTower, () => readyRoom('home')) }
-    const p = nearest(); if (p && !s.talking && !s.veil) run(p)
+    const now = nearest()
+    const p = !room && former && former !== now && performance.now() - swapped < 350 && usable(former) ? former : now
+    if (p && !s.talking && !s.veil) run(p)
   }
 
   // ── 指標 ──
@@ -605,10 +687,13 @@ export function createWorld(
     const list = all().filter(usable).flatMap((p) => p.pick)
     return ray.intersectObjects(list, true)[0] ?? null
   }
-  let drag: { x: number; y: number; moved: number } | null = null
-  const onDown = (e: PointerEvent) => { drag = { x: e.clientX, y: e.clientY, moved: 0 } }
+  let drag: { id: number; x: number; y: number; moved: number } | null = null
+  const onDown = (e: PointerEvent) => { if (e.button === 0 && !drag) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 } }
+  const onLost = (e: PointerEvent) => { if (drag?.id === e.pointerId) drag = null }
   let look = 0
   const onMove = (e: PointerEvent) => {
+    // 另一根手指在推搖桿，不要拿來轉視角
+    if (drag && e.pointerId !== drag.id) return
     pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2)
     active = 1
     if (drag) {
@@ -627,6 +712,7 @@ export function createWorld(
     }
   }
   const onUp = (e: PointerEvent) => {
+    if (drag && e.pointerId !== drag.id) return
     const tap = drag && drag.moved < 7
     drag = null
     if (!tap || e.target !== canvas || s.veil || s.talking || s.exhibit || s.contact) return
@@ -649,17 +735,21 @@ export function createWorld(
     const water = earth && ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), SEA), v) ? v.clone() : null
     const wetHit = !!water && !!earth && water.distanceTo(ray.ray.origin) < earth.distance - 0.004
     const spot = hit && (!earth || hit.distance < earth.distance + 0.12) ? owner(hit.object) : null
-    if (spot) {
-      if (!spot.reach || spot.action.type === 'play' || s.mode !== 'walk') return run(spot, hit!)
+    const again = playing > 0 && gaze && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 70
+    if (spot && !(again && spot.action.type !== 'play')) {
+      if (!spot.reach || spot.action.type === 'play' || s.mode !== 'walk') { tapped.x = e.clientX; tapped.y = e.clientY; return run(spot, hit!) }
       spot.position(v)
       if (v.distanceTo(u.copy(w.up).multiplyScalar(walk.radius)) < spot.reach) return run(spot)
       const there = v.clone().normalize()
       if (!travel(there, () => run(spot), (spot.reach * 0.6) / R)) walk.goTo(there, (spot.reach * 0.72) / R, () => run(spot))
       return
     }
-    if (!earth) return
+    if (!earth && !again) return
+    // 鏡頭轉過去看魚時，再點同一個地方會點到海面：當成再看一次，不要開船出去
+    if (gaze && (again || (playing > 0 && wetHit && gaze.position(v).angleTo(water!) < 0.16))) return run(gaze)
     endPet()
-    v.copy(wetHit ? water! : earth.point).normalize()
+    if (petGoing) { petGoing = false; walk.ghost = false; residents.petting.stop() }
+    v.copy(wetHit ? water! : earth!.point).normalize()
     const near = v.clone()
     if (s.mode === 'walk' && walk.open(near) && near.angleTo(w.up) < 0.16) { cancel(); walk.goTo(near) }
     else if (!travel(near)) return
@@ -670,24 +760,28 @@ export function createWorld(
     gsap.fromTo(ring.material, { opacity: 0.95 }, { opacity: 0, duration: 0.9, ease: 'power1.in', overwrite: true })
   }
   const onKey = (e: KeyboardEvent) => {
-    if (!grounded() || e.metaKey || e.ctrlKey || e.altKey) return
+    // 放開按鍵一定要處理，不然人會自己一直走
+    if (e.type === 'keyup') { const up = nameOf(e.code); if (up) held.delete(up); return }
+    if (e.defaultPrevented || !grounded() || e.metaKey || e.ctrlKey || e.altKey) return
+    // 地圖、選單、專案頁開著的時候，按鍵都留給它們
+    if (document.querySelector('[role="dialog"]')) return held.clear()
     const typing = (e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')
     if (typing || s.talking || s.exhibit || s.contact) return held.clear()
     const k = nameOf(e.code)
-    if (e.type === 'keyup') return void (k && held.delete(k))
     if (k === 'run') held.add(k)
     else if (k && axis[k]) { held.add(k); e.preventDefault() }
     else if (e.repeat) return
     else if (k === 'map' || k === 'menu') onKeyName(k)
     else if ((k === 'act' || e.code === 'Enter') && !(e.target as HTMLElement).closest?.('button, a')) { e.preventDefault(); act() }
   }
-  const blur = () => held.clear()
+  const blur = () => { held.clear(); drag = null }
 
   const quality = createQuality(renderer, sun, (ratio) => {
     renderer.setPixelRatio(ratio)
     renderer.setSize(innerWidth, innerHeight, false)
   })
   const resize = () => {
+    labelWidth = []
     quality.use()
     camera.aspect = innerWidth / innerHeight
     room?.frameFor(camera.aspect)
@@ -730,16 +824,19 @@ export function createWorld(
       const free = (s.mode === 'walk' || s.mode === 'sail') && !s.talking && !s.exhibit && !s.contact && !s.veil
       input.x = free ? x / far : 0
       input.y = free ? y / far : 0
-      if (Math.hypot(input.x, input.y) > 0.12) { cancel(); endPet(); if (s.mode === 'walk') gazing = 0 }
+      if (Math.hypot(input.x, input.y) > 0.12) {
+        if (petGoing && !s.petting) { petGoing = false; walk.ghost = false; residents.petting.stop() }
+        cancel(); endPet(); playing = 0; if (s.mode === 'walk') gazing = 0 }
+      playing = Math.max(0, playing - dt)
       if (petLeft > 0 && (petLeft -= dt) <= 0) endPet()
-      if (s.going && s.mode === 'sail') helm()
+      if (s.going && s.mode === 'sail') helm(dt)
       if (room) {
         const open = !s.exhibit && !s.veil && !s.petting
         input.x = open ? x / far : 0
         input.y = open ? y / far : 0
         // 站在塔頂時往後退就是下樓
         if (climb.t === 1 && !climb.busy && input.y < -0.5) goStairs(false)
-        const high = climb.t > 0 || climb.busy
+        const high = !!room.stairs && (climb.t > 0 || climb.busy)
         if (high && room.stairs) {
           at.turn = room.stairs.path(climb.t, v)
           at.x = v.x
@@ -787,7 +884,8 @@ export function createWorld(
       if (s.mode === 'tower') {
         const open = !s.veil && !s.contact
         const push = open ? x / far : 0
-        tower.a += push * dt * 1.1
+        // 面朝外的時候，往右走是順時針
+        tower.a -= push * dt * 1.1
         tower.yaw *= push ? Math.exp(-dt * 2) : 1
         const top = balcony(tower.a, v).clone()
         u.copy(sites.home.dir)
@@ -815,6 +913,12 @@ export function createWorld(
       } else walk.update(input, dt, running)
       if (gaze && gazing > 0) {
         gazing -= dt
+        // 魚群回家重新集合時，鏡頭不要跟著甩過去
+        gaze.position(v).normalize()
+        if (gaze.id.startsWith('fish') && v.angleTo(gazeAt) > 0.04) gazing = 0
+        gazeAt.copy(v)
+      }
+      if (gaze && gazing > 0) {
         flatten(gaze.position(v).sub(u.copy(w.up).multiplyScalar(walk.radius)), w.up)
         if (walk.look.dot(v) < -0.97) walk.turn(0.1)
         walk.look.lerp(v, 1 - Math.exp(-dt * 3.4))
@@ -822,7 +926,7 @@ export function createWorld(
       }
       if (!s.moved && w.speed > 0.1) s.moved = true
 
-      const base = s.mode === 'sail' ? SEA : walk.radius
+      const base = s.mode === 'sail' || (s.mode === 'leaving' && fromSea) ? SEA : walk.radius
       traveller.root.position.copy(w.up).multiplyScalar(base + flight.high)
       mtx.makeBasis(v.crossVectors(w.up, w.forward), w.up, w.forward)
       traveller.root.quaternion.setFromRotationMatrix(mtx)
@@ -832,6 +936,12 @@ export function createWorld(
       if (s.mode === 'sail') {
         sailing.seat.updateWorldMatrix(true, false)
         sailing.seat.matrixWorld.decompose(traveller.root.position, traveller.root.quaternion, v)
+      }
+      if (hop.t < 1 && (s.mode === 'sail' || s.mode === 'walk')) {
+        hop.t = Math.min(1, hop.t + dt / 0.55)
+        const k = THREE.MathUtils.smoothstep(hop.t, 0, 1), root = traveller.root
+        root.position.lerpVectors(hop.pos, root.position, k).addScaledVector(w.up, Math.sin(k * Math.PI) * 0.1)
+        root.quaternion.copy(hopQ.copy(hop.q).slerp(root.quaternion, k))
       }
       const shot: Shot = s.talking || s.petting ? shots.talk : s.mode === 'sail' ? shots.sail : shots.walk
       if (s.talking) residents.positionOf(s.talking, focus)
@@ -951,18 +1061,27 @@ export function createWorld(
 
     if ((s.mode === 'walk' || s.mode === 'sail') && !s.talking && !s.veil) {
       const p = nearest()
+      if (p !== shown) { former = shown; shown = p; swapped = performance.now() }
       s.prompt = p ? { id: p.id, label: p.label } : null
     }
     tell()
 
     const show = onGround ? 0 : Math.max(0, 1 - Math.abs(orbit.stage - 2) * 3.2) * (1 - orbit.zoom)
+    placed.length = 0
     pins().forEach((el, i) => {
       if (!el) return
       // 太空頁只標示得下三塊地，其餘的到星球上看
       const plot = landmarks.plots[i]
       if (!plot || i > 2) { el.style.visibility = 'hidden'; return }
       v.copy(plot.dir).multiplyScalar(surface(plot.dir) + plot.top).applyMatrix4(planet.matrixWorld).project(camera)
-      el.style.transform = `translate(-50%, -100%) translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * innerHeight}px)`
+      // 標籤不要超出畫面，右邊還要讓開刻度；寬度只在需要時量一次
+      const wide = (labelWidth[i] ??= el.offsetWidth) / 2
+      const px = Math.min(innerWidth - wide - 34, Math.max(wide + 10, ((v.x + 1) / 2) * innerWidth))
+      let py = Math.max(118, ((1 - v.y) / 2) * innerHeight)
+      // 手機上標籤會擠在一起：和前面的重疊時，往上讓一格
+      for (const b of placed) if (Math.abs(px - b.x) < wide + b.wide + 6 && Math.abs(py - b.y) < 48) py = b.y - 50
+      placed.push({ x: px, y: py, wide })
+      el.style.transform = `translate(-50%, -100%) translate(${px}px, ${py}px)`
       el.style.opacity = String(show)
       el.style.visibility = show > 0.05 ? 'visible' : 'hidden'
     })
@@ -978,6 +1097,7 @@ export function createWorld(
   canvas.addEventListener('pointerdown', onDown)
   addEventListener('pointermove', onMove, { passive: true })
   addEventListener('pointerup', onUp)
+  addEventListener('pointercancel', onLost)
   // 減少動態：系統設定或選單任一個打開就算，切換後立刻生效
   const system = matchMedia('(prefers-reduced-motion: reduce)')
   const mix = () => { const q = getSettings(); still = f.still = system.matches || q.calm; sound.set({ on: q.sound, master: q.master, music: q.music, nature: q.nature, effects: q.effects }) }
@@ -997,10 +1117,12 @@ export function createWorld(
   planet.updateMatrixWorld(true)
   renderer.compileAsync(scene, camera).then(start, start)
   later(8000, start)
+  // 字型載入後標籤會變寬，重新量一次
+  void document.fonts?.ready.then(() => { labelWidth = [] })
   gsap.ticker.add(tick)
   tell()
 
-  if (import.meta.env.DEV || location.search.includes('debug')) Object.assign(window, { __world: { sea, sailing, crowd, residents, s, walk, spots, run, at, clock, weather, travel, legs: () => legs, land: land_, renderer, scene, planet } })
+  if (import.meta.env.DEV || location.search.includes('debug')) Object.assign(window, { __world: { roomSpots: () => room?.spots ?? [], traveller, camera, sea, sailing, crowd, residents, s, walk, spots, run, at, clock, weather, travel, legs: () => legs, land: land_, renderer, scene, planet } })
   return {
     setStage: (n: number) => { goalStage = n },
     zoom(on: boolean) {
@@ -1016,8 +1138,10 @@ export function createWorld(
       // 直接問時鐘，不用畫面上的數字：在室內時畫面數字不會每格更新
       const now = Math.floor(taipeiNow())
       clock.setOffset(minutes === null ? 0 : minutes - now)
+      if (minutes === null && chosen) { chosen = false; void forecast() }
+      set({ shifted: minutes !== null })
     },
-    setWeather(kind: WeatherKind) { chosen = true; weather.set(kind) },
+    setWeather(kind: WeatherKind) { chosen = true; weather.set(kind); set({ shifted: true }) },
     get fps() { return quality.fps },
     travelTo(id: string) {
       const p = spots.find((x) => x.id === id || x.id === `door-${id}`)
@@ -1031,7 +1155,11 @@ export function createWorld(
     go(id: string) {
       const who = people.find((p) => p.id === id)
       through(who ? `去找${who.name}` : '出發', () => {
-        if (s.mode === 'orbit') { gsap.killTweensOf(flight); flight.k = 1; flight.high = 0 }
+        settle()
+        gsap.killTweensOf(flight)
+        flight.k = 1
+        flight.high = 0
+        balloon.root.visible = false
         if (s.mode === 'inside') exitRoom()
         if (s.mode === 'sail') sailing.leave()
         const spot = spots.find((p) => p.id === id || p.id === `door-${id}`)
@@ -1069,6 +1197,7 @@ export function createWorld(
       canvas.removeEventListener('pointerdown', onDown)
       removeEventListener('pointermove', onMove)
       removeEventListener('pointerup', onUp)
+      removeEventListener('pointercancel', onLost)
       scene.traverse((o) => {
         const m = o as THREE.Mesh
         m.geometry?.dispose()

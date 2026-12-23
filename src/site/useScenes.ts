@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { reducedMotion } from './query'
+import { still } from '../world/ui/sheet'
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -43,6 +43,11 @@ export function useScenes(count: number, onStage: (stage: number) => void) {
   // 要在第一次畫出來之前就排好，不然會看到每一幕疊在一起
   useLayoutEffect(() => {
     const measure = () => {
+      // 視窗大小改變時，記住正在看哪一幕、看到哪裡，量完再捲回同一個位置
+      const old = starts.current.slice(), y0 = scrollY
+      let k0 = 0
+      while (k0 < count - 1 && y0 >= (old[k0 + 1] ?? Infinity)) k0++
+      const span0 = (old[k0 + 1] ?? NaN) - old[k0], part = Number.isFinite(span0) && span0 > 0 ? (y0 - old[k0]) / span0 : 0
       const gap = innerHeight * 1.35
       let y = 0
       scenes.current.forEach((el, k) => {
@@ -51,6 +56,11 @@ export function useScenes(count: number, onStage: (stage: number) => void) {
         y += extra.current[k] + (k < count - 1 ? gap : 0)
       })
       track.current!.style.height = `${y + innerHeight}px`
+      if (old.length) {
+        const span = (starts.current[k0 + 1] ?? starts.current[k0]) - starts.current[k0]
+        const to = starts.current[k0] + span * part
+        if (Math.abs(to - scrollY) > 1) scrollTo({ top: to, behavior: 'instant' })
+      }
       apply()
     }
     measure()
@@ -66,7 +76,7 @@ export function useScenes(count: number, onStage: (stage: number) => void) {
   }, [apply, count])
 
   const jump = useCallback((i: number) => {
-    scrollTo({ top: starts.current[i], behavior: reducedMotion() ? 'auto' : 'smooth' })
+    scrollTo({ top: starts.current[i], behavior: still() ? 'auto' : 'smooth' })
   }, [])
   return { scenes, track, active, jump }
 }

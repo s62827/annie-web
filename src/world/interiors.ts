@@ -11,15 +11,17 @@ import { greenhouse } from './rooms/greenhouse'
 import { home } from './rooms/home'
 import { raise, type HouseType } from './rooms/house'
 import { project } from './rooms/project'
+import { stonetower } from './rooms/stonetower'
 import { teahouse } from './rooms/teahouse'
 import { treehouse } from './rooms/treehouse'
 import { warehouse } from './rooms/warehouse'
+import { workshop } from './rooms/workshop'
 
 export type { Room }
 
 const build: Record<RoomId, () => Room> = { home, about, project, blog }
 export const createRoom = (id: RoomId): Room => build[id]()
 
-const types: Record<Kind, HouseType> = { teahouse, treehouse, greenhouse, clocktower, warehouse, bellpavilion, workshop: teahouse, stonetower: teahouse }
+const types: Record<Kind, HouseType> = { teahouse, treehouse, greenhouse, clocktower, warehouse, bellpavilion, workshop, stonetower }
 /** 專案的房子。tone 是外觀的配色編號，沒給就由 slug 推算 */
 export const createHouse = (project: Project, kind: Kind, tone?: number): Room => raise(project, types[kind], tone)

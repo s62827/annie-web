@@ -1,8 +1,8 @@
 // 走路的碰撞：直接從房間的造型算出來，不必替每件家具手寫圓圈，也就不會有漏掉而穿模的東西
 import type * as THREE from 'three'
 
-/** 旅人的半徑 */
-export const BODY = 0.03
+/** 旅人的半徑。實際量過：走路時手往前伸 0.038，側面 0.037 */
+export const BODY = 0.038
 const U = 0.006, NX = 228, NZ = 216, X0 = (-NX * U) / 2, Z0 = -0.68
 /** 腳踝到頭頂之間的東西才算擋路，地毯和吊燈不算 */
 const LOW = 0.022, HIGH = 0.13
@@ -68,7 +68,7 @@ export function walkable(
     for (const c of circles) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r) { solid[j * NX + i] = 1; break }
   }
   // 從門口開始淹，淹不到的地方（櫃子裡、牆後面）一律當成實心
-  const gap = distance(solid), room = (BODY + 0.004) / U, reach = new Uint8Array(NX * NZ), stack: number[] = []
+  const gap = distance(solid), room = (BODY + 0.006) / U, reach = new Uint8Array(NX * NZ), stack: number[] = []
   const cell = (x: number, z: number) => Math.min(NZ - 1, Math.max(0, ((z - Z0) / U) | 0)) * NX + Math.min(NX - 1, Math.max(0, ((x - X0) / U) | 0))
   let start = -1
   for (let r = 0; r < 24 && start < 0; r++) for (let a = 0; a < 16 && start < 0; a++) {

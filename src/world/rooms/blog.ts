@@ -4,7 +4,7 @@ import { exhibits } from '../../content/exhibits'
 import type { Frame } from '../types'
 import { C, type P, type Rect } from './sculpt'
 import { boards, doorway, flatWall, garden, island, lines, squircle } from './shell'
-import { DOT, DUST, FIRE, flames, FLY, FONT, glass, LAMP, SOFT, SPARK, Stage, STAR, TWINKLE, WINK, type Room } from './stage'
+import { DOT, DUST, FIRE, flames, FLY, FONT, glass, LAMP, OWN, SOFT, SPARK, Stage, STAR, TWINKLE, WINK, type Room } from './stage'
 
 const drafts = exhibits.filter((e) => e.room === 'blog').slice(0, 4)
 const INK = ['#f0745f', '#e3a83f', '#4fa58a', '#8f7ea8']
@@ -93,7 +93,7 @@ export function blog(): Room {
 
   // ── 門 ──
   const door = doorway(st, [-0.445, 0, BZ + 0.006], 0, { leaf: C.coral, trim: C.rust, frame: C.oak, port: '#ffcfa6' })
-  st.leave(door.mark, [door.leaf], [-0.44, BZ + 0.15], 0.12)
+  st.leave(door.mark, [door.leaf], [-0.455, BZ + 0.16], 0.12)
   // 掛鉤上的圍巾和帽子
   f.box(0.1, 0.012, 0.008, C.oak, -0.445, 0.232, BZ + 0.006)
   for (const x of [-0.475, -0.445, -0.415]) f.ico(0.0045, 0, C.brass, x, 0.232, BZ + 0.014, { gloss: 1 })
@@ -191,12 +191,15 @@ export function blog(): Room {
   st.scene.add(flames([-0.046, -0.02, 0.004, 0.026, 0.05].map((x, i) => ({ x: fx + x, y: 0.03, z: BZ + 0.044 + (i % 2) * 0.012, r: 0.018, h: [0.056, 0.092, 0.074, 0.098, 0.05][i] })), st.uTime, st.uHeat))
   st.glow.add(fx, 0.075, BZ + 0.05, 0.24, '#ff7a35', 0.5, { chan: FIRE })
   for (let i = 0; i < 12; i++) st.glow.add(fx, 0.07, BZ + 0.055, 0.0036, '#ffb04a', 1, { shape: DOT, move: SPARK, phase: i / 12, sx: 0.045, sy: 0.12, speed: 0.7 + (i % 3) * 0.3 })
+  // 撥火時噴出來的火星，平常看不見
+  for (let i = 0; i < 34; i++) st.glow.add(fx + ((i * 0.618) % 1 - 0.5) * 0.1, 0.05 + (i % 4) * 0.012, BZ + 0.09 + (i % 3) * 0.012, 0.0034 + (i % 3) * 0.0012, i % 3 ? '#ffb04a' : '#ff7a35', 1.3, { shape: DOT, chan: OWN, move: SPARK, phase: (i * 0.618) % 1, sx: 0.07, sy: 0.2 + (i % 5) * 0.05, speed: 1.3 + (i % 4) * 0.35 })
+  st.glow.add(fx, 0.09, BZ + 0.1, 0.3, '#ff7a35', 0.16, { chan: OWN })
   st.mark('fire', false)
   const hearth = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.13, 0.06))
   hearth.position.set(fx, 0.08, BZ + 0.04)
   hearth.visible = false
   st.scene.add(hearth)
-  st.play('fire', '撥撥爐火', [hearth], [fx - 0.02, BZ + 0.18], 0.09)
+  st.play('fire', '撥撥爐火', [hearth], [fx, BZ + 0.18], 0.12)
 
   // ── 書櫃 ──
   const bx = 0.425, SH = 0.335
@@ -319,8 +322,11 @@ export function blog(): Room {
   const k = (id: string) => st.marks.get(id)!.kick
   let on = true, glow = 1
   st.marks.get('lamp')!.hook = () => { on = !on }
+  /** 撥火後過了幾秒、火有多旺：先慢慢撥，火星噴出來，再慢慢降回去 */
+  let poked = 99, blaze = 0
+  st.marks.get('fire')!.hook = () => { poked = 0 }
   return st.room({
-    entry: { x: -0.44, z: BZ + 0.15, heading: 0.5 },
+    entry: { x: -0.455, z: BZ + 0.19, heading: 0.5 },
     bounds: { minX: -0.51, maxX: 0.51, minZ: BZ + 0.05, maxZ: 0.35 },
     blockers: [
       ...[-0.13, -0.045, 0.045, 0.13].map((x) => ({ x: dx + x, z: dz, r: 0.075 })), { x: dx + 0.06, z: dz + 0.142, r: 0.034 },
@@ -332,10 +338,13 @@ export function blog(): Room {
       const dt = st.tick(fr), t = st.time, live = fr.still ? 0 : 1
       const flick = 0.9 + 0.08 * Math.sin(t * 8.3) + 0.07 * Math.sin(t * 21.7) + 0.04 * Math.sin(t * 37)
       glow += ((on ? 1 : 0.12) - glow) * (fr.still ? 1 : 1 - Math.exp(-dt * 12))
-      st.uChan.value[FIRE] = flick + k('fire') * 0.35
+      poked += fr.dt
+      blaze = Math.max(blaze * Math.exp(-fr.dt * 0.75), poked < 1.8 ? THREE.MathUtils.smoothstep(poked, 0.35, 0.8) : 0)
+      st.uChan.value[FIRE] = flick + blaze * 0.1
+      st.uChan.value[OWN] = blaze * blaze * 1.25
       st.uChan.value[LAMP] = glow
-      st.uHeat.value = 1 + k('fire') * 0.7 * live
-      fire.intensity = 0.42 * flick * (1 + k('fire') * 0.7)
+      st.uHeat.value = 1 + blaze * 0.55
+      fire.intensity = 0.42 * flick * (1 + blaze * 0.4)
       lamp.intensity = 0.16 * glow
       door.swing()
       lantern.mesh.rotation.z = Math.sin(t * 1.1) * 0.03 + Math.sin(t * 5) * 0.4 * k('lantern') * live

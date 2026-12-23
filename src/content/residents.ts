@@ -1,6 +1,6 @@
 import { pending, profile } from '../data'
 import { projects } from '../data'
-import { postIdeas, site } from '../data'
+import { postIdeas, posts, site } from '../data'
 
 /** 居民的外型，由 characters.ts 組成模型 */
 export type Look = {
@@ -106,8 +106,12 @@ export const residents: Resident[] = [
     look: { body: '#8fc7a4', accent: '#fff8ef', skin: '#f3c9a5', hair: '#8a4a3a', hat: 'beret', prop: 'book', height: 0.94 },
     hello: '你好，我是墨墨。Annie 的文章會放在我這間小屋裡。',
     topics: [
-      { ask: '有文章可以看嗎？', answer: ['還沒有正式發表的，現在桌上有三個暫定的題目。', ...postIdeas.map((t) => `「${t.title}」：${t.note}。`)] },
-      { ask: '為什麼選這些題目？', answer: ['都是 Annie 在專案裡真的遇過、也解決了的問題。'] },
+      ...(posts.length
+        ? [{ ask: '有文章可以看嗎？', answer: [`有，目前有 ${posts.length} 篇，在部落格可以讀到全文。`, ...posts.slice(0, 3).map((t) => `「${t.title}」：${t.summary}`)] }]
+        : [
+        { ask: '有文章可以看嗎？', answer: ['還沒有正式發表的，現在桌上有三個暫定的題目。', ...postIdeas.map((t) => `「${t.title}」：${t.note}。`)] },
+        { ask: '為什麼選這些題目？', answer: ['都是 Annie 在專案裡真的遇過、也解決了的問題。'] },
+        ]),
     ],
     bye: '門開著，進來烤烤火吧。',
   },

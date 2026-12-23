@@ -20,8 +20,13 @@ export function createQuality(renderer: THREE.WebGLRenderer, sun: THREE.Directio
   let ceiling = 1
   const use = () => resize(auto ? Math.min(dense(), 1.5) * scale : Math.min(dense(), level.scale))
 
+  let was = ''
   const apply = () => {
     const s = getSettings()
+    // 只有畫質和影子改變才重設，調音量之類的不要動到畫面
+    const now = s.quality + s.shadows
+    if (now === was) return
+    was = now
     auto = s.quality === 'auto'
     level = levels[s.quality === 'auto' ? 'medium' : s.quality]
     scale = ceiling = 1
@@ -62,7 +67,8 @@ export function createQuality(renderer: THREE.WebGLRenderer, sun: THREE.Directio
         settle = 40
         use()
       } else if (avg < best * 1.04 && scale < Math.min(1, ceiling * 0.97) && ++calm > 14) {
-        scale = Math.min(1, scale * 1.06)
+        // 不超過上次撐不住的程度，否則會一直來回升降
+        scale = Math.min(1, ceiling < 1 ? ceiling * 0.97 : 1, scale * 1.06)
         calm = 0
         settle = 80
         use()

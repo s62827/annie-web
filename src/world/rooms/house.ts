@@ -180,7 +180,7 @@ export function raise(project: Project, type: HouseType, toneAt?: number): Room 
       c.fillStyle = accent; c.fillRect(x + 46, top, 74, 7)
       c.fillStyle = soft; c.font = FONT(29, 600)
       const used = write(c, project.summary, x + 46, top + 46, w - 92, 42, Math.floor((y + h - 62 - top - 30) / 42))
-      c.font = FONT(24, 700); c.fillStyle = accent
+      c.font = FONT(24, 700); c.fillStyle = soft
       if (top + 46 + used * 42 < y + h - 34) c.fillText(project.period, x + 46, y + h - 46)
     }
     names.forEach((name, i) => {

@@ -11,4 +11,4 @@ export const keyLabel = (code: string) =>
   names[code] ?? code.replace(/^Numpad(?=\d)/, '數字鍵 ').replace(/^(Key|Digit)/, '')
 
 /** 留給瀏覽器和系統的鍵，不能拿來用 */
-export const reserved = (code: string) => !code || /^(Tab|CapsLock|Alt|Meta|OS|ContextMenu|F\d|PrintScreen|NumLock|ScrollLock|Pause|Lang|Convert|NonConvert|KanaMode|Media|Audio|Browser|Launch)/.test(code)
+export const reserved = (code: string) => !code || /^(Tab|CapsLock|Control|ShiftRight|Alt|Meta|OS|ContextMenu|F\d|PrintScreen|NumLock|ScrollLock|Pause|Lang|Convert|NonConvert|KanaMode|Media|Audio|Browser|Launch)/.test(code)

@@ -1133,8 +1133,8 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
   }
 
   // 跳出水面的魚
-  type Leap = { fish: number; t: number; from: V3; to: V3; high: number; span: number }
-  const leaps: Leap[] = Array.from({ length: 4 }, () => ({ fish: -1, t: 0, from: vec(), to: vec(), high: 0, span: 1 }))
+  type Leap = { fish: number; t: number; from: V3; to: V3; high: number; span: number; /** 起跳時有多深（離球心），從那裡往上衝 */ low: number }
+  const leaps: Leap[] = Array.from({ length: 4 }, () => ({ fish: -1, t: 0, from: vec(), to: vec(), high: 0, span: 1, low: SEA }))
   root.userData.leaps = leaps
   const leapOf = (n: number) => { for (const l of leaps) if (l.fish === n) return l; return null }
   let still = false
@@ -1171,6 +1171,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
         l.from.copy(at[f])
         l.to.copy(probe)
         l.t = -0.12
+        l.low = 0
         l.high = 0.15 + rand() * 0.05
         l.span = 0.95
         return
@@ -1229,7 +1230,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
 
   /** 魚群領頭看到的空間：水深，或離障礙物多遠，取小的 */
   const fishRoom = (d: V3) => Math.min(swim(d), Math.max(0, offPier(d) - 0.03) * 3, Math.max(0, offBoat(d) - 0.03) * 3, Math.max(0, offClusters(d) - 0.02) * 3, Math.max(0, offWhale(d) - 0.03) * 3)
-  const seen = [0, 0, 0, 0]
+  const seen = [0, 0, 0, 0], before = vec()
   const moveFish = (dt: number) => {
     const slow = still ? 0.16 : 1
     seen.fill(0)
@@ -1260,6 +1261,8 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
         const g = seen[s.kind]++
         const hop = busy ? leapOf(n) : null
         if (hop && hop.t > 0) {
+          // 從現在的位置和深度起跳，不要先閃到水面
+          if (!hop.low) { hop.low = deep[n]; hop.from.copy(p) }
           const t = hop.t / hop.span
           p.lerpVectors(hop.from, hop.to, t).normalize()
           // 跳到一半船開過來：整條弧線往旁邊挪
@@ -1268,14 +1271,15 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
             if (shove(p, offBoat(p), (k.long * girth[n]) / R + 0.006)) { trial.subVectors(p, trial); hop.from.add(trial).normalize(); hop.to.add(trial).normalize() }
           }
           const up = Math.sin(t * Math.PI)
-          h.subVectors(hop.to, hop.from).normalize().addScaledVector(p, Math.cos(t * Math.PI) * 1.9).normalize()
+          h.lerp(a.subVectors(hop.to, hop.from).normalize().addScaledVector(p, Math.cos(t * Math.PI) * 1.9).normalize(), Math.min(1, dt * 16)).normalize()
           beat[n] += dt * 26
           beats.setXY(g, beat[n], 1.3)
-          const under = k.top * girth[n] + 0.014
-          deep[n] = SEA - under + (hop.high + under) * up
+          const base = t < 0.5 ? hop.low : SEA - k.top * girth[n] - 0.014
+          deep[n] = base + (SEA + hop.high - base) * up
           pose(array, g, p, deep[n], h, girth[n])
           continue
         }
+        before.copy(p)
         const w = (k.spread / R) * s.tight
         const sway = Math.sin(phase * 0.5 + n * 1.7) * 0.16
         aim.copy(s.dir).addScaledVector(c, (slot[o] + sway) * w).addScaledVector(s.fwd, slot[o + 2] * w).normalize().sub(p)
@@ -1312,6 +1316,9 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
           if (byBoat) moved += shove(p, offBoat(p), body + 0.003, v)
           if (!moved) break
         }
+        // 被推得再遠，一格也只移動一點點：看起來是滑開，不是瞬移。暫時重疊的部分由下面的縮小處理
+        const most = (top * 1.8 + (byBoat ? (hull.speed * 1.5) / R : 0)) * dt + 1e-4, went = p.distanceTo(before)
+        if (went > most) p.lerpVectors(before, p, most / went).normalize()
         v.addScaledVector(p, -v.dot(p))
         const col = swim(p)
         // 船把魚擠到岸邊、縫隙塞不下時：縮到塞得下，再從領頭身邊游出來
@@ -1325,7 +1332,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
         if (byJelly || stray) space = Math.min(space, ((offClusters(p) - 0.002) * R) / size)
         space = Math.max(0, Math.min(space, (col - 0.024) / ((k.low + k.top) * girth[n])))
         if (space < 0.6 || p.distanceTo(s.dir) > 0.24) lost[n] = 1 // 塞不下，或離隊太遠
-        fit[n] = lost[n] ? Math.min(space, fit[n]) - dt * 4 : Math.min(space, fit[n] + dt * 2.5)
+        fit[n] = lost[n] ? fit[n] - dt * 4 : Math.max(Math.min(space, fit[n] + dt * 2.5), fit[n] - dt * 6)
         if (fit[n] <= 0) {
           fit[n] = 0
           if (swim(s.dir) > floor + 0.004 && fishRoom(s.dir) > 0.04) { p.copy(s.dir); v.set(0, 0, 0); deep[n] = SEA - 0.07; lost[n] = 0 }
@@ -1355,10 +1362,11 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
       const was = l.t
       l.t += dt
       // 出水與入水各濺一次
-      const out = l.span * 0.075, back = l.span * 0.925
-      if (was <= out && l.t > out) splash(a.lerpVectors(l.from, l.to, 0.075).normalize(), 0.7)
+      const rise = l.low ? (SEA - l.low) / (SEA + l.high - l.low) : 0.2, off = Math.asin(Math.min(1, Math.max(0, rise))) / Math.PI
+      const out = l.span * off, back = l.span * 0.925
+      if (was <= out && l.t > out) splash(a.lerpVectors(l.from, l.to, off).normalize(), 0.7)
       if (was <= back && l.t > back) splash(a.lerpVectors(l.from, l.to, 0.925).normalize(), 1.15)
-      if (l.t > l.span) { vel[l.fish].subVectors(l.to, l.from).multiplyScalar(0.3); at[l.fish].copy(l.to); deep[l.fish] = SEA - 0.06; l.fish = -1 }
+      if (l.t > l.span) { vel[l.fish].subVectors(l.to, l.from).multiplyScalar(0.3); at[l.fish].copy(l.to); l.fish = -1 }
     }
   }
 

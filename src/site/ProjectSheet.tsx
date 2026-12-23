@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { gsap } from 'gsap'
 import type { Project } from '../data'
-import { reducedMotion } from './query'
+import { still } from '../world/ui/sheet'
 import { useDialog } from './useDialog'
 
 export function ProjectSheet({ project: p, onClose }: { project: Project; onClose: () => void }) {
@@ -9,7 +9,7 @@ export function ProjectSheet({ project: p, onClose }: { project: Project; onClos
   const sheet = useRef<HTMLElement>(null)
   useDialog(el, onClose)
   useEffect(() => {
-    if (reducedMotion()) return
+    if (still()) return
     const t = gsap.fromTo(sheet.current, { y: '55vh', autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 1.1, delay: 0.25, ease: 'expo.out', clearProps: 'transform' })
     return () => { t.revert() }
   }, [])

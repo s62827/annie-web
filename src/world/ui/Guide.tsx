@@ -10,7 +10,9 @@ export type GuideProps = {
   met: readonly string[]
   /** 直接傳 exhibits.ts 的 rooms */
   places: Record<RoomId, { name: string; about: string }>
-  onGo: (to: { resident: string } | { room: RoomId }) => void
+  /** 其他專案的房子 */
+  houses?: { slug: string; title: string }[]
+  onGo: (to: { resident: string } | { room: RoomId } | { house: string }) => void
   onClose: () => void
 }
 
@@ -26,7 +28,7 @@ const knows: Record<string, string> = {
 }
 
 /** 趕時間的人用的摺疊地圖 */
-export function Guide({ residents, met, places, onGo, onClose }: GuideProps) {
+export function Guide({ residents, met, places, houses = [], onGo, onClose }: GuideProps) {
   const { ref, close, dropping } = useSheet<HTMLElement>(onClose)
   const title = useId()
   const known = residents.filter((r) => met.includes(r.id)).length
@@ -66,6 +68,9 @@ export function Guide({ residents, met, places, onGo, onClose }: GuideProps) {
                 <Stop key={id} art={<Landmark id={id} />} name={places[id].name} go={`帶我去${places[id].name}`} onGo={() => onGo({ room: id })}>
                   {places[id].about}
                 </Stop>
+              ))}
+              {houses.map((h) => (
+                <Stop key={h.slug} art={<Landmark id="blog" />} name={h.title} go={`帶我去${h.title}`} onGo={() => onGo({ house: h.slug })}>專案的房子</Stop>
               ))}
             </ul>
           </section>

@@ -22,7 +22,7 @@ export interface Character {
   hop(): void
 }
 /** 旅人和貓：摸貓的動作 */
-export interface Petter extends Character { pet(on: boolean): void }
+export interface Petter extends Character { /** 蹲下來摸；poke 是拿火鉗撥火 */ pet(on: boolean, poke?: boolean): void }
 
 /** 摸貓時兩邊要對得上：旅人把手放在貓背上，貓跟著手弓起背。單位是星球座標 */
 export const stroke = {
@@ -659,7 +659,9 @@ function animate(k: Kit, b: Build, scale: number, seed: number): Petter {
   let move = 0, pace = rand(), talk = 0, sit = 0, hang = 0, joy = 0
   let yaw = 0, pitch = 0, yawTo = 0, pitchTo = 0, glance = rand() * 2, blinkAt = rand() * 3, blink = 1
   let waveT = 9, hopT = 9
-  let petting = false, pet = 0, petT = 0
+  let petting = false, pet = 0, petT = 0, poking = false
+  let poker: THREE.Mesh | null = null
+  const tip = new THREE.Vector3(), back2 = new THREE.Vector3()
   // 摸貓用的手臂：由手要到的位置反推手肘
   const restA = B.foreR.position.clone(), restF = B.prop.position.clone(), lenA = restA.length(), lenF = restF.length()
   restA.normalize()
@@ -673,6 +675,8 @@ function animate(k: Kit, b: Build, scale: number, seed: number): Petter {
     const high = down ? 0 : Math.sin(((u - 0.66) / 0.34) * Math.PI) * 0.085
     stroke.press = down ? 1 : Math.max(0, 1 - high * 40)
     aim.set((0.1 - 0.5 * stroke.at) * (CAT / SIZE), (stroke.lift + stroke.arch) / SIZE + 0.555 * (CAT / SIZE) + 0.034 + high, PET_GAP / SIZE)
+    // 撥火：手往前一戳一收
+    if (poking) aim.set(-0.05, 0.27 + 0.03 * Math.sin(petT * 5), 0.27 + 0.1 * Math.sin(petT * 7.5))
     B.hips.updateMatrix()
     B.torso.updateMatrix()
     aim.applyMatrix4(into.multiplyMatrices(B.hips.matrix, B.torso.matrix).invert()).sub(B.armR.position)
@@ -767,9 +771,20 @@ function animate(k: Kit, b: Build, scale: number, seed: number): Petter {
     root,
     wave() { if (waveT > 1.6) waveT = 0 },
     hop() { if (hopT > 0.5) hopT = 0 },
-    pet(on) {
+    pet(on, poke = false) {
       if (on && !petting) petT = 0
       petting = on
+      if (on) poking = poke
+      if (on && poke && !poker) {
+        // 火鉗：一根鐵棒，前端有個彎鉤，握把是木頭的
+        const rod = new THREE.CylinderGeometry(0.02, 0.017, 0.72, 6).rotateX(Math.PI / 2).translate(0, 0, 0.3)
+        const hook = new THREE.CylinderGeometry(0.016, 0.016, 0.1, 6).translate(0, 0.03, 0.62)
+        const grip = new THREE.CylinderGeometry(0.028, 0.028, 0.15, 7).rotateX(Math.PI / 2)
+        const dye = (g: THREE.BufferGeometry, hex: string) => { const c = new THREE.Color(hex), n = g.attributes.position.count; return g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3)) }
+        poker = new THREE.Mesh(mergeGeometries([dye(rod, '#2a2733'), dye(hook, '#2a2733'), dye(grip, WOOD)]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, flatShading: true }))
+        poker.castShadow = true
+        root.add(poker)
+      }
     },
     update(dt, time, s) {
       const live = s.calm ? 0.25 : 1
@@ -912,6 +927,16 @@ function animate(k: Kit, b: Build, scale: number, seed: number): Petter {
         B.tail3.rotation.y = Math.sin(t * 2.6 - 2.2) * 0.5 * wind * live
       } else if (b.tail) flutter(dt, live, smooth(0.08, 0.4, move), smooth(0.5, 0.82, move), up) // 坐船也有風，所以只看速度
       pose()
+      if (poker) {
+        poker.visible = poking && pet > 0.05
+        if (poker.visible) {
+          B.prop.updateWorldMatrix(true, false)
+          tip.setFromMatrixPosition(B.prop.matrixWorld)
+          poker.position.copy(tip).multiplyScalar(SIZE)
+          poker.quaternion.setFromUnitVectors(back2.set(0, 0, 1), tip.set(0.02 - tip.x, 0.13 - tip.y, 1.02 - tip.z).normalize())
+          poker.scale.setScalar(SIZE * pet)
+        }
+      }
     },
   }
 }

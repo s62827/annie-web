@@ -41,9 +41,9 @@ const paragraph = text(2000)
 const blank = (v = '', at) => text(2000, { empty: true })(v, at)
 
 const project = object({
-  slug, title: text(120), titleLines: list(line, 6), summary: text(500), role: line, period: line, stack: list(line, 40),
+  slug, title: text(120), titleLines: list(line, 6), summary: text(2000), role: line, period: line, stack: list(line, 40),
   scale: list(object({ value: line, label: line }), 12),
-  work: list(object({ title: line, body: paragraph, status: line }, ['status']), 30),
+  work: list(object({ title: line, body: paragraph, status: blank }, ['status']), 30),
   challenges: list(object({ title: line, problem: paragraph, approach: paragraph }), 30),
   repo: href, demo: href,
   updatedAt: time,
@@ -54,7 +54,7 @@ const profile = object({
   education: list(object({ school: line, degree: blank, period: blank }), 20),
   experience: list(object({ company: blank, title: blank, period: line, body: blank }), 30),
   aboutMe: list(text(500), 30),
-  contacts: list(object({ label: line, href }), 12),
+  contacts: list(object({ label: line, href }, ['href']), 12),
 })
 const topic = (residents) => object({
   resident: (v, at) => (residents.includes(v) ? v : fail(at, `沒有「${v}」這位居民，可以用的有 ${residents.join('、')}`)),

@@ -12,7 +12,9 @@ export function mergeProjects(db: Project[], local: Project[], github: Project[]
   const byRepo = new Map(github.map((p) => [repoKey(p.repo), p]))
   const own = written.map((p): Project => {
     const language = p.language ?? (p.repo ? byRepo.get(repoKey(p.repo))?.language : undefined)
-    return { ...p, source: db.length ? 'db' : 'local', ...(language && { language }) }
+    // 大標題的斷行可以不填，沒填就用專案名稱
+    const titleLines = p.titleLines?.length ? p.titleLines : [p.title]
+    return { ...p, titleLines, source: db.length ? 'db' : 'local', ...(language && { language }) }
   })
 
   const repos = new Set(own.map((p) => repoKey(p.repo)).filter(Boolean))
