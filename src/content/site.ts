@@ -12,7 +12,7 @@ export const site = {
   /** href 留空時只顯示文字，不會產生壞掉的連結 */
   contacts: [
     { label: 'Email', href: 'mailto:a2560781@gmail.com' },
-    { label: 'GitHub', href: '' },
+    { label: 'GitHub', href: 'https://github.com/s62827' },
     { label: 'LinkedIn', href: '' },
   ],
 }

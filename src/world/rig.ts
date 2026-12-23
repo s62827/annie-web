@@ -18,7 +18,7 @@ export const shots = {
 /** 站在人的後上方看出去。focus 有值時（對話中）改看兩人中間，鏡頭移到側面 */
 export function behind(
   out: Pose, up: THREE.Vector3, look: THREE.Vector3, radius: number, shot: Shot, pitch: number, aspect: number,
-  ground: Ground, focus?: THREE.Vector3 | null,
+  ground: Ground, focus?: THREE.Vector3 | null, walls: { dir: THREE.Vector3; radius: number }[] = [],
 ) {
   a.copy(up).multiplyScalar(radius)
   // 直式手機的視野窄，往後退並放寬
@@ -39,6 +39,20 @@ export function behind(
   c.copy(out.pos).normalize()
   const floor = Math.max(ground.radius(c), 2.994) + 0.1
   if (out.pos.length() < floor) out.pos.copy(c).multiplyScalar(floor)
+  // 鏡頭會落在房子裡，或中間隔著牆時，往人的方向拉近到牆外
+  if (walls.length) {
+    foot.copy(up).multiplyScalar(radius + 0.12)
+    if (focus) foot.lerp(t, 0.5)
+    let near = 1
+    for (let i = 1; i <= 14 && near === 1; i++) {
+      c.lerpVectors(foot, out.pos, i / 14)
+      const high = c.length()
+      if (high > 4.35) break
+      c.divideScalar(high)
+      for (const w of walls) if (c.dot(w.dir) > Math.cos(w.radius + 0.028)) { near = Math.max(0.2, (i - 1) / 14); break }
+    }
+    if (near < 1) out.pos.lerpVectors(foot, out.pos, near).addScaledVector(up, (1 - near) * 0.34)
+  }
   // 鏡頭和人之間有山坡擋著時，把鏡頭抬高到剛好看得見
   let lift_ = 0
   foot.copy(up).multiplyScalar(radius + 0.03)

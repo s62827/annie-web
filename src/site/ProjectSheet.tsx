@@ -29,7 +29,7 @@ export function ProjectSheet({ project: p, onClose }: { project: Project; onClos
             {(p.repo || p.demo) && (
               <p className="s-links">
                 {p.demo && <a href={p.demo} target="_blank" rel="noopener noreferrer">打開網站</a>}
-                {p.repo && <a href={p.repo} target="_blank" rel="noopener noreferrer">看程式碼</a>}
+                {p.repo && <a href={p.repo} target="_blank" rel="noopener noreferrer">看 GitHub</a>}
               </p>
             )}
           </div>

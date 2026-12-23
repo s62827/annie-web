@@ -7,7 +7,18 @@
 .site :focus-visible { outline: 3px solid currentColor; outline-offset: 5px; }
 .site [role="dialog"]:focus-visible { outline: none; }
 .site :is(h1, h2, h3, h4) { margin: 0; font-weight: 480; }
-.s-canvas { position: fixed; inset: 0; width: 100%; height: 100%; background: #a9d8ea; }
+/* 封面圖：3D 準備好之前先看到星球，之後淡出 */
+.s-poster { position: fixed; inset: 0; background: #a9d8ea center / cover no-repeat; }
+.s-poster[data-sky='day'] { background-image: url(/posters/day.webp); }
+.s-poster[data-sky='dusk'] { background-image: url(/posters/dusk.webp); background-color: #f3a47e; }
+.s-poster[data-sky='night'] { background-image: url(/posters/night.webp); background-color: #14305a; }
+@media (max-aspect-ratio: 1/1) {
+  .s-poster[data-sky='day'] { background-image: url(/posters/day-tall.webp); }
+  .s-poster[data-sky='dusk'] { background-image: url(/posters/dusk-tall.webp); }
+  .s-poster[data-sky='night'] { background-image: url(/posters/night-tall.webp); }
+}
+.s-canvas { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .7s; }
+.s-canvas[data-on] { opacity: 1; }
 
 /* 太空頁用右側的刻度代替系統捲軸 */
 html:has(.site) { scrollbar-width: none; background: #a9d8ea; }
@@ -33,6 +44,8 @@ html:has(.site)::-webkit-scrollbar { display: none; }
 
 /* 每一幕固定在畫面上，上緣淡出，內容不會疊到選單 */
 .s-scene { position: fixed; inset: 0; overflow: hidden; pointer-events: none; transition: color .8s; mask-image: linear-gradient(transparent 58px, #000 104px); }
+/* 程式還沒開始跑的時候，只顯示第一幕 */
+.s-scene:not(:first-child) { opacity: 0; visibility: hidden; }
 .s-scene > * { min-height: 100svh; padding: 112px var(--pad) 96px; display: flex; flex-direction: column; align-items: flex-start; }
 .s-scene :is(a, button) { pointer-events: auto; }
 
@@ -141,3 +154,11 @@ html[data-landed] .s-canvas { touch-action: none; }
 .s-more { display: grid; justify-items: start; gap: 6px; margin-top: 20px; }
 .s-more button { padding: 6px 18px 7px; border-radius: 20px; background: var(--paper); color: var(--ink); font-size: 16px; font-weight: 600; }
 .s-more button:hover { background: var(--ink); color: var(--paper); }
+
+/* 星球還在準備時的提示，放在星球即將出現的位置 */
+.s-wait { position: fixed; z-index: 2; padding: 8px 18px; border-radius: 20px; background: var(--paper); right: max(24px, 5vw); bottom: 28px; display: flex; align-items: center; gap: 14px; color: var(--ink); font-size: 17px; pointer-events: none; transition: opacity .5s; }
+.s-wait::before { content: ''; width: 18px; height: 18px; border-radius: 50%; border: 3px solid currentColor; border-top-color: transparent; animation: s-turn .9s linear infinite; }
+.s-wait[data-done] { opacity: 0; }
+@keyframes s-turn { to { transform: rotate(1turn); } }
+@media (max-width: 820px) { .s-wait { right: auto; left: 50%; bottom: 20px; transform: translateX(-50%); white-space: nowrap; } }
+@media (prefers-reduced-motion: reduce) { .s-wait::before { animation: none; } }

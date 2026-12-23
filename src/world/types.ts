@@ -33,6 +33,8 @@ export type Action =
   | { type: 'pet' }
   /** 走進專案的房子，打開專案頁 */
   | { type: 'project'; slug: string }
+  /** 開新分頁到外部網站 */
+  | { type: 'link'; url: string }
   /** 燈塔的旋轉樓梯：上樓、下樓，以及推開頂樓的門走到陽台 */
   | { type: 'climb'; up: boolean }
   | { type: 'tower' }

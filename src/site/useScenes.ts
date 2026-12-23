@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { reducedMotion } from './query'
 
 const smooth = (a: number, b: number, x: number) => {
@@ -40,7 +40,8 @@ export function useScenes(count: number, onStage: (stage: number) => void) {
     })
   }, [count])
 
-  useEffect(() => {
+  // 要在第一次畫出來之前就排好，不然會看到每一幕疊在一起
+  useLayoutEffect(() => {
     const measure = () => {
       const gap = innerHeight * 1.35
       let y = 0

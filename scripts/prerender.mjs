@@ -13,7 +13,7 @@ const home = join(outDir, 'index.html')
 if (!existsSync(home)) throw new Error(`找不到 ${home}，請先執行 vite build。`)
 
 function readSiteUrl() {
-  const raw = process.env.SITE_URL?.trim()
+  const raw = (process.env.SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`))?.trim()
   if (!raw) {
     console.warn('注意：沒有設定 SITE_URL，所以沒有 canonical、分享圖片和 sitemap.xml。正式發布前要設定。')
     return null

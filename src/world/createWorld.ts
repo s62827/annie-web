@@ -100,6 +100,8 @@ export function createWorld(
   const reactions = createReactions(landmarks, woods, (n) => sound.play(n))
   planet.add(reactions.root)
   weather.thunder((d) => { if (d < 4.5) sound.play('thunder') })
+  /** 建築的牆：鏡頭不能鑽進去。樹幹和石頭太小，不算 */
+  const walls = landmarks.solids.filter((b) => b.radius > 0.03)
   const residents = createResidents(ground, solids)
   /** 居民和貓會走動，所以每一格更新位置；radius 是身體的寬度（弧度） */
   const crowd = [...people.map((p) => p.id), 'cat'].map((id) => ({ id, dir: new THREE.Vector3(0, -1, 0), radius: id === 'cat' ? 0.006 : 0.017 }))
@@ -289,8 +291,21 @@ export function createWorld(
     planet.add(traveller.root)
     if (id) {
       const out = doorSpots.find((p) => p.id === `door-${id}`)!.position(v).clone().normalize()
+      // 站到台階外面一點，鏡頭才有空間
+      out.addScaledVector(u.subVectors(out, sites[id].dir).normalize(), 0.05).normalize()
+      traveller.pet?.(false)
+      s.petting = false
       walk.place(out, u.subVectors(out, sites[id].dir))
-      behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground)
+      // 人背對著門，鏡頭跟在正後方就會在屋子裡：轉到斜後方，選一個看出去沒有牆的角度
+      for (const side of [0.95, -0.95, 1.35, -1.35, 1.8, -1.8]) {
+        u.copy(w.forward).applyAxisAngle(w.up, side)
+        const free = [0.3, 0.6, 1].every((k) => {
+          v.copy(w.up).multiplyScalar(walk.radius).addScaledVector(u, -shots.walk.dist * 1.05 * k).normalize()
+          return walls.every((b) => v.angleTo(b.dir) > b.radius + 0.035)
+        })
+        if (free) { walk.look.copy(u); break }
+      }
+      behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null, walls)
       tight = 1
     }
     set({ room: null, exhibit: null, mode: 'walk' })
@@ -386,8 +401,13 @@ export function createWorld(
     walk.stop()
     petGoing = true
     later(3000, () => { if (!s.petting) petGoing = false })
-    const stand = pet.start(w)
-    walk.goTo(stand, 0.004, () => {
+    const stand = pet.start(w).clone()
+    let began = false
+    const begin = () => {
+      if (began || !petGoing) return
+      began = true
+      walk.ghost = false
+      walk.stop()
       pet.position(focus)
       flatten(w.forward.subVectors(focus, u.copy(w.up).multiplyScalar(walk.radius)), w.up)
       traveller.pet?.(true)
@@ -396,7 +416,34 @@ export function createWorld(
       petLeft = 4.6
       tight = 0
       set({ petting: true, prompt: null })
+    }
+    // 只差幾步路，途中的石頭、台階都不擋；萬一還是沒走到，就直接站到貓旁邊
+    walk.ghost = true
+    walk.goTo(stand, 0.003, begin)
+    later(1400, () => {
+      if (began || !petGoing || s.mode !== 'walk') { if (!began) walk.ghost = false; return }
+      const turn = walk.look.clone()
+      walk.place(stand, u.subVectors(pet.position(focus).clone().normalize(), stand))
+      walk.look.copy(turn)
+      flatten(walk.look, w.up)
+      begin()
     })
+  }
+  /** 小屋裡的貓：在室內用平面座標，站到旁邊蹲下來摸 */
+  const petInside = (cat: Spot) => {
+    if (s.petting) return
+    cat.position(v)
+    aim = null
+    const x = 0.05, z = -0.06, gap = 0.052
+    const dx = at.x - x, dz = at.z - z, d = Math.hypot(dx, dz) || 1
+    gsap.to(at, { x: x + (dx / d) * gap, z: z + (dz / d) * gap, duration: 0.35, ease: 'power2.out' })
+    at.turn = Math.atan2(-dx, -dz)
+    at.speed = at.real = 0
+    set({ petting: true, prompt: null })
+    traveller.pet?.(true)
+    sound.play('meow')
+    later(700, () => sound.play('purr'))
+    later(4200, () => { traveller.pet?.(false); if (s.petting) set({ petting: false }) })
   }
   const endPet = () => {
     if (!s.petting) return
@@ -468,6 +515,7 @@ export function createWorld(
     if (a.type === 'read') sound.play('page')
     if (a.type === 'play') {
       a.run(hit)
+      if (room?.id === 'blog' && spot.id === 'cat') return petInside(spot)
       // 海裡的動物反應要幾秒，鏡頭轉過去才看得到
       if (spot.reach > 0.45 && (s.mode === 'walk' || s.mode === 'sail')) { gaze = spot; gazing = spot.id === 'whale' ? 6.5 : 3.5 }
     }
@@ -684,7 +732,7 @@ export function createWorld(
       if (petLeft > 0 && (petLeft -= dt) <= 0) endPet()
       if (s.going && s.mode === 'sail') helm()
       if (room) {
-        const open = !s.exhibit && !s.veil
+        const open = !s.exhibit && !s.veil && !s.petting
         input.x = open ? x / far : 0
         input.y = open ? y / far : 0
         // 站在塔頂時往後退就是下樓
@@ -705,7 +753,7 @@ export function createWorld(
         live.uCore.value.set(0, 0, -1e6)
         live.uWho.value.w = 0
         room.update(f)
-        const p = s.exhibit || s.veil || climb.busy ? null : nearest()
+        const p = s.exhibit || s.veil || climb.busy || s.petting ? null : nearest()
         s.prompt = p ? { id: p.id, label: p.label } : null
         if (at.speed > 0.1) s.moved = true
         ear.mode = 'inside'; ear.room = s.room; ear.night = f.night; ear.rain = weather.state.rain; ear.height = 0; ear.seaNear = 0
@@ -781,7 +829,7 @@ export function createWorld(
       }
       const shot: Shot = s.talking || s.petting ? shots.talk : s.mode === 'sail' ? shots.sail : shots.walk
       if (s.talking) residents.positionOf(s.talking, focus)
-      behind(want, w.up, walk.look, base, shot, pitch, camera.aspect, ground, s.talking || s.petting ? focus : null)
+      behind(want, w.up, walk.look, base, shot, pitch, camera.aspect, ground, s.talking || s.petting ? focus : null, walls)
       }
       if (flight.k < 1) {
         blend(cam, orbitPose, want, flight.k)
@@ -934,7 +982,8 @@ export function createWorld(
   const start = () => {
     if (gone || s.ready) return
     set({ ready: true })
-    if (!still) gsap.to(orbit, { intro: 1, duration: 2.4, ease: 'expo.out', delay: 0.1 })
+    // 封面圖裡的星球已經在定位，3D 直接接上去，不再從下面升起
+    orbit.intro = 1
   }
   // 先算一次每個物件的位置與天色，再到背景編譯；最久等 8 秒
   planet.updateMatrixWorld(true)
@@ -989,7 +1038,7 @@ export function createWorld(
         }
         putAt(at, d)
         set({ mode: 'walk', talking: null, exhibit: null, contact: false })
-        behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground)
+        behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null, walls)
         tight = 1
       })
     },

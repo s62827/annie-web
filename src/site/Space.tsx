@@ -6,8 +6,10 @@ import { useScenes } from './useScenes'
 const nav = ['首頁', '關於', '我的專案', '部落格', '聯絡']
 
 /** 從太空看星球：一般網頁的部分，捲動換場 */
-export function Space({ hidden, pins, onStage, onProject, onMenu, land }: {
+export function Space({ hidden, flat = false, pins, onStage, onProject, onMenu, land }: {
   hidden: boolean
+  /** 沒有 3D 時，專案改用清單列出來 */
+  flat?: boolean
   pins: RefObject<(HTMLElement | null)[]>
   onStage: (stage: number) => void
   onProject: (slug: string) => void
@@ -61,9 +63,9 @@ export function Space({ hidden, pins, onStage, onProject, onMenu, land }: {
           <div className="s-projects">
             <h2>我的專案</h2>
             <p>每個專案是星球上的一座建築，旁邊整好的地留給接下來的作品。</p>
-            {projects.length > 3 && (
+            {(flat || projects.length > 3) && (
               <ul className="s-more" aria-label="其他專案">
-                {projects.slice(3).map((p) => <li key={p.slug}><button onClick={() => onProject(p.slug)}>{p.title}</button></li>)}
+                {projects.slice(flat ? 0 : 3).map((p) => <li key={p.slug}><button onClick={() => onProject(p.slug)}>{p.title}</button></li>)}
               </ul>
             )}
           </div>
@@ -81,7 +83,9 @@ export function Space({ hidden, pins, onStage, onProject, onMenu, land }: {
           <footer className="s-contact">
             <h2>走到這裡，<br />來打聲招呼吧。</h2>
             <ul>
-              {site.contacts.map((c) => (<li key={c.label}>{c.href ? <a href={c.href}>{c.label}</a> : c.label}</li>))}
+              {site.contacts.filter((c) => c.href).map((c) => (
+                <li key={c.label}><a href={c.href} rel="me noopener" target={c.href.startsWith('http') ? '_blank' : undefined}>{c.label}</a></li>
+              ))}
             </ul>
             <p>{site.name}，{site.role}</p>
           </footer>

@@ -8,6 +8,8 @@ import { go, reducedMotion, useQuery } from './query'
 import { createWorld, type World, type WorldState } from '../world/createWorld'
 import { getSettings, useSettings } from '../world/settings'
 import { ContactCard, Dialogue, Guide, Hud, LandButton, Panel, Settings, Stick, Veil } from '../world/ui'
+import { createDaylight } from '../world/daylight'
+import { detectGpu } from './gpu'
 import { ProjectSheet } from './ProjectSheet'
 import { Space } from './Space'
 import './site.css'
@@ -25,17 +27,40 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   const settings = useSettings()
   const [touch, setTouch] = useState(isTouch)
+  // 沒有顯示卡加速就先不跑 3D，只放封面圖；按下「降落」才載入
+  const [power] = useState(detectGpu)
+  const [flat, setFlat] = useState(() => power === 'none' || (power === 'soft' && !new URLSearchParams(location.search).has('land')))
+  /** 封面圖依台北現在的天色挑一張 */
+  const [sky] = useState(() => {
+    const d = createDaylight().read()
+    return { name: d.night > 0.5 ? 'night' : d.label === '黃昏' || d.label === '清晨' ? 'dusk' : 'day', dark: d.dark }
+  })
   const q = useQuery()
   const slug = q.get('project')
   const open = projects.find((p) => p.slug === slug)
 
   useEffect(() => {
-    const w = (world.current = createWorld(canvas.current!, { pins: () => pins.current, still: reducedMotion() || getSettings().calm, onChange: setState, onProject: (slug) => go({ project: slug }), onKeyName: (k) => (k === 'map' ? setGuide(true) : setMenu(true)) }))
-    w.setStage(stage.current)
-    // 網址帶著 ?land 就直接站在島上，方便分享
-    if (new URLSearchParams(location.search).has('land')) w.land(true)
-    return () => w.dispose()
-  }, [])
+    // 先讓文字畫出來，下一格再開始準備星球
+    if (flat) return
+    let gone = false
+    let w: World | null = null
+    const start = () => {
+      if (gone) return
+      try {
+      w = world.current = createWorld(canvas.current!, { pins: () => pins.current, still: reducedMotion() || getSettings().calm, onChange: setState, onProject: (slug) => go({ project: slug }), onKeyName: (k) => (k === 'map' ? setGuide(true) : setMenu(true)) })
+      w.setStage(stage.current)
+      if (open) w.zoom(true)
+      // 網址帶著 ?land 就直接站在島上，方便分享
+      if (new URLSearchParams(location.search).has('land')) w.land(true)
+      } catch (e) {
+        // 3D 開不起來時，留在封面圖加文字的版本，內容一樣看得到
+        console.warn('這台裝置無法顯示 3D 星球。', e)
+        setFlat(true)
+      }
+    }
+    const id = requestAnimationFrame(() => setTimeout(start, 0))
+    return () => { gone = true; cancelAnimationFrame(id); w?.dispose() }
+  }, [flat])
 
   // 直接打開 ?land 時，世界還沒準備好之前也不要閃過太空頁
   const [direct] = useState(() => new URLSearchParams(location.search).has('land'))
@@ -52,23 +77,30 @@ export default function App() {
     return () => removeEventListener('pointerdown', on)
   }, [])
 
-  const land = () => { world.current!.land(); go({ land: '', project: null }) }
+  const land = () => {
+    if (!world.current) return void location.assign('?land')
+    world.current.land()
+    go({ land: '', project: null })
+  }
   const leave = () => { setGuide(false); world.current!.leave(); go({ land: null }) }
   const project = useCallback((s: string) => go({ project: s }), [])
   const talker = residents.find((r) => r.id === state?.talking)
   const exhibit = exhibits.find((x) => x.id === state?.exhibit)
 
   return (
-    <div className="site" data-dark={state?.dark && !open ? '' : undefined}>
-      <canvas ref={canvas} className="s-canvas" aria-label={down ? 'Annie 的小行星，可以走動、和居民聊天' : undefined} role={down ? 'img' : undefined} aria-hidden={down ? undefined : true} />
+    <div className="site" data-dark={(state?.ready ? state.dark : sky.dark) && !open ? '' : undefined}>
+      <div className="s-poster" data-sky={sky.name} aria-hidden="true" />
+      <canvas ref={canvas} className="s-canvas" data-on={state?.ready ? '' : undefined} aria-label={down ? 'Annie 的小行星，可以走動、和居民聊天' : undefined} role={down ? 'img' : undefined} aria-hidden={down ? undefined : true} />
       <Space
         hidden={!!open || down}
         pins={pins}
         onStage={(v) => { stage.current = v; world.current?.setStage(v) }}
         onProject={project}
-        land={<LandButton onLand={land} />}
+        flat={flat}
+        land={power === 'none' ? undefined : <LandButton onLand={land} />}
         onMenu={() => setMenu(true)}
       />
+      {!direct && !flat && <p className="s-wait" role="status" data-done={state?.ready ? "" : undefined}>{state?.ready ? "" : "星球準備中"}</p>}
       <div className="s-world" inert={open ? true : undefined}>
         {down && state && !open && (
           <Hud

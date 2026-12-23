@@ -114,7 +114,7 @@ async function pullGitHub(old) {
     return { user: '', projects: [] }
   }
   const { name } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  const siteUrl = process.env.SITE_URL?.trim()
+  const siteUrl = (process.env.SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`))?.trim()
   try {
     const { projects, noDescription } = await fetchGitHub({
       user,
