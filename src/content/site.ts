@@ -1,5 +1,7 @@
 export const site = {
   name: 'Annie',
+  /** 瀏覽器分頁與分享預覽的標題 */
+  title: 'Annie 的小行星｜歡迎降落我的個人網站',
   role: '後端與 AI 應用開發',
   statement: ['把不穩定的 AI，', '做成可以放心交付的系統。'],
   about:

@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path d="M16 5 28 26H4Z" fill="none" stroke="#07303a" stroke-width="5" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 光束 -->
+  <path d="M32 13 2 4v17zM32 13 62 4v17z" fill="#f6c25b"/>
+  <!-- 小星球 -->
+  <clipPath id="p"><circle cx="32" cy="59" r="26"/></clipPath>
+  <g clip-path="url(#p)">
+    <path d="M4 30h56v34H4z" fill="#2f93ba"/>
+    <path d="M4 30h28L20 50 4 58z" fill="#6fb98a"/>
+    <path d="M32 30h28v18L44 46z" fill="#4f9a74"/>
+    <path d="M20 50 32 30l12 16-8 18H24z" fill="#8cc79a"/>
+    <path d="M4 58l16-8 4 14H4z" fill="#1f6688"/>
+  </g>
+  <!-- 燈塔，也是字母 A -->
+  <path d="M26.500 16h11L48 50H37.500L36 43.500h-8L26.500 50H16z" fill="#d9513b"/>
+  <path d="M24.600 22.200h14.800l2.300 7.600H22.300z" fill="#fffaf4"/>
+  <path d="M30 35.500h4l1.100 4.500h-6.200z" fill="#17405a"/>
+  <path d="M25 9.500h14V17H25z" fill="#fff0b8"/>
+  <path d="M22.500 16h19v3h-19zM32 1l9 9H23z" fill="#17405a"/>
+</svg>

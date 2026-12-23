@@ -77,6 +77,21 @@ export default function App() {
     return () => removeEventListener('pointerdown', on)
   }, [])
 
+  // 分頁標題跟著現在的狀態走；切到別的分頁時提醒一聲
+  useEffect(() => {
+    const place = state?.room && state.room in rooms ? rooms[state.room as keyof typeof rooms].name : null
+    const name = open ? `${open.title}｜${site.name} 的小行星`
+      : mode === 'sail' ? `在 ${site.name} 的小行星上航行`
+      : mode === 'tower' ? `在 ${site.name} 的燈塔上看海`
+      : place ? `在 ${site.name} 的${place}裡`
+      : down ? `正在 ${site.name} 的小行星上散步`
+      : site.title
+    const show = () => { document.title = document.hidden ? `燈塔還亮著，${site.name} 的小行星等你回來` : name }
+    show()
+    document.addEventListener('visibilitychange', show)
+    return () => document.removeEventListener('visibilitychange', show)
+  }, [open?.slug, mode, down, state?.room])
+
   const land = () => {
     if (!world.current) return void location.assign('?land')
     world.current.land()

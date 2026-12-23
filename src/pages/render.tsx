@@ -38,5 +38,5 @@ export function renderSite(env: Env): Record<string, string> {
 /** 星球首頁由 Vite 產生，這裡只補上分享預覽和 canonical */
 export const homeTags = (siteUrl: string | null) =>
   renderToStaticMarkup(
-    <MetaTags siteUrl={siteUrl} path="/" title={`${site.name}，${site.role}`} description={site.statement.join('')} />,
+    <MetaTags siteUrl={siteUrl} path="/" title={site.title} description={site.statement.join('')} />,
   )

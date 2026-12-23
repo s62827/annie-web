@@ -57,7 +57,9 @@ function Shell({ meta, env, heading, lead, children }: { meta: Meta; env: Env; h
         {!meta.path && <meta name="robots" content="noindex" />}
         <meta name="theme-color" content="#86cbe6" />
         <MetaTags {...meta} siteUrl={env.siteUrl} />
+        <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="stylesheet" href={env.css} />
       </head>
       <body>
@@ -91,7 +93,7 @@ export function ProjectPage({ project: p, env }: { project: Project; env: Env })
   return (
     <Shell
       env={env}
-      meta={{ title: `${p.title}｜${site.name}`, description: p.summary, path: projectUrl(p.slug) }}
+      meta={{ title: `${p.title}｜${site.name} 的小行星`, description: p.summary, path: projectUrl(p.slug) }}
       heading={p.titleLines.map((l) => <span key={l}>{l}</span>)}
     >
       <div className="about">
@@ -139,7 +141,7 @@ export function BlogPage({ posts, env }: { posts: Post[]; env: Env }) {
   return (
     <Shell
       env={env}
-      meta={{ title: `部落格｜${site.name}`, description: `${site.role}者 ${site.name} 的文章。`, path: '/blog/' }}
+      meta={{ title: `部落格｜${site.name} 的小行星`, description: `${site.role}者 ${site.name} 的文章。`, path: '/blog/' }}
       heading={`${site.name} 的部落格`}
     >
       {posts.length ? (
@@ -169,7 +171,7 @@ export function PostPage({ post, body, env }: { post: Post; body: string; env: E
     <Shell
       env={env}
       meta={{
-        title: `${post.title}｜${site.name}`, description: post.summary, path: postUrl(post.slug),
+        title: `${post.title}｜${site.name} 的小行星`, description: post.summary, path: postUrl(post.slug),
         article: { published: post.publishedAt, modified: post.updatedAt },
       }}
       heading={post.title}
@@ -185,7 +187,7 @@ export function PostPage({ post, body, env }: { post: Post; body: string; env: E
 
 export function NotFoundPage({ env }: { env: Env }) {
   return (
-    <Shell env={env} meta={{ title: `找不到頁面｜${site.name}`, description: '這個網址沒有內容。' }} heading="找不到這個頁面">
+    <Shell env={env} meta={{ title: `找不到頁面｜${site.name} 的小行星`, description: '這個網址沒有內容。' }} heading="找不到這個頁面">
       <div className="empty">
         <h2>這個網址沒有內容</h2>
         <p>網址可能打錯了，或是頁面已經移除。可以從這裡繼續：</p>
