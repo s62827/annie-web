@@ -294,6 +294,60 @@ export function createWorld(
     const k = id as RoomId
     return { leaf: landmarks.doors[k], entry: landmarks.entries[k], centre: sites[k].dir, name: doorNames[k] }
   }
+  // ── 擋住視線的房子整棟淡出 ──
+  const homes = [...(Object.keys(sites) as (keyof typeof sites)[]).filter((k) => landmarks.groups[k] && !landmarks.plots.some((p) => p.group === landmarks.groups[k])).map((k) => ({ group: landmarks.groups[k]!, dir: sites[k].dir })), ...landmarks.plots].map((p) => {
+    const g = p.group, core = g.position.length(), v = new THREE.Vector3(), base = core + 0.115 * g.scale.x
+    let wide = 0, top = core
+    const bare: THREE.Object3D[] = []
+    g.updateWorldMatrix(true, true)
+    g.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.geometry) return
+      // 光暈這類自己畫的材質不會跟著淡出，直接關掉
+      if ([m.material].flat().some((x) => (x as THREE.ShaderMaterial).isShaderMaterial || (x as THREE.MeshBasicMaterial).isMeshBasicMaterial || (x as THREE.SpriteMaterial).isSpriteMaterial)) return void bare.push(o)
+      const a = m.geometry.attributes.position
+      for (let i = 0; i < a.count; i += 2) {
+        v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld)
+        const high = v.length()
+        if (high < base) continue
+        wide = Math.max(wide, v.angleTo(p.dir))
+        top = Math.max(top, high)
+      }
+    })
+    return { dir: p.dir, core, top, wide: wide + 0.004, bare, solids: walls.filter((b) => b.dir.angleTo(p.dir) < wide + 0.02), k: 0, near: 9, wait: 0 }
+  })
+  const seen = new THREE.Vector3(), ordered = [...homes]
+  /** 鏡頭在屋子裡，或鏡頭到人之間隔著屋子 */
+  const covers = (h: (typeof homes)[number], from: THREE.Vector3, slack: number) => {
+    if (from.length() < h.top + 0.05 && from.angleTo(h.dir) < h.wide + 0.012 + slack) return true
+    const who = traveller.root.position
+    for (let i = 1; i < 16; i++) {
+      seen.lerpVectors(from, who, i / 16).addScaledVector(w.up, 0.06)
+      const high = seen.length()
+      if (high > h.top) continue
+      for (const b of h.solids) if (seen.angleTo(b.dir) < b.radius + (i < 14 ? 0.016 : -0.004) + slack) return true
+    }
+    return false
+  }
+  const clearView = (dt: number, on: boolean) => {
+    for (const h of homes) {
+      h.near = h.dir.angleTo(w.up)
+      const hit = on && h.near < 0.7 && (covers(h, cam.pos, h.k ? 0.01 : 0) || covers(h, want.pos, h.k ? 0.01 : 0))
+      h.wait = hit ? 0.25 : h.wait - dt
+      h.k = !on || still ? +(hit || (on && h.wait > 0)) : Math.min(1, Math.max(0, h.k + (h.wait > 0 ? dt / 0.22 : -dt / 0.3)))
+      for (const o of h.bare) o.layers.set(h.k > 0.4 ? 31 : 0)
+    }
+    ordered.sort((a, b) => b.k - a.k || a.near - b.near)
+    for (const i of [0, 1]) {
+      const h = ordered[i]
+      if (h.k > 0) { seen.copy(h.dir).transformDirection(camera.matrixWorldInverse); live.uGone.value[i].set(seen.x, seen.y, seen.z, Math.cos(h.wide)) }
+      // 她腳底以上的都淡出，腳踩的台階和地基留著
+      const low = Math.max(h.core, walk.radius) + 0.006
+      if (i) { live.uGoneK.value.z = h.k; live.uGoneK.value.w = low } else { live.uGoneK.value.x = h.k; live.uGoneK.value.y = low }
+    }
+  }
+  /** 對話面板佔畫面多高、畫面往上移了多少（都是比例） */
+  let panel = 0, panelAt = 0, raised = 0
   let room: Room | null = null
   /** 室內是平的，用 x、z 和朝向就夠了 */
   const at = { x: 0, z: 0, turn: 0, speed: 0, real: 0 }
@@ -342,7 +396,7 @@ export function createWorld(
         })
         if (free) { walk.look.copy(u); break }
       }
-      behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null, walls)
+      behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null)
       tight = 1
     }
     set({ room: null, exhibit: null, mode: 'walk' })
@@ -509,12 +563,14 @@ export function createWorld(
   }
 
   // ── 自動前往：走路、叫船、靠岸，一路接到目的地 ──
-  const nav = createNav(land, ground, SEA, solids, walk.open)
+  const nav = createNav(land, ground, SEA, solids, walk.open, crowd)
   let legs: Leg[] = [], stop = 0, arrived: (() => void) | null = null
   /** 目的地；stall 是船多久沒有更接近下一個點；tries 避免一直重算 */
   const target = new THREE.Vector3()
   let stall = 0, closest = 9, tries = 0
-  const cancel = () => { legs = []; arrived = null; if (s.going) set({ going: false }) }
+  /** 船正開往航線上的哪一點 */
+  let steering: THREE.Vector3 | null = null
+  const cancel = () => { legs = []; arrived = null; if (steering) { steering = null; sailing.sailTo(null) } if (s.going) set({ going: false }) }
   let near_ = 0.012
   /** near 是離目的地多近就算到了（弧度），找人說話時要留一段距離 */
   const travel = (to: THREE.Vector3, then?: () => void, near = 0.012, again = false) => {
@@ -549,18 +605,32 @@ export function createWorld(
     closest = 9
     set({ mode: 'sail', prompt: null })
   }
+  /** 走到一半卡住：從現在的位置重新找路，試三次還是不行就停下來 */
+  const detour = () => {
+    if (!s.going || s.mode !== 'walk') return
+    const goal = target.clone(), then = arrived ?? undefined
+    if (tries >= 3 || !travel(goal, then, near_, true)) cancel()
+  }
   /** 開始目前這一段；做完會自己接下一段 */
   const step = () => {
     const leg = legs[0]
     if (!leg) { const then = arrived; cancel(); then?.(); return }
     if (leg.by === 'boat') {
       if (s.mode !== 'sail') embark()
+      // 換成檢查過船身寬度的水路；最靠岸的那點停不了船，就往外退一點
+      for (let i = leg.points.length - 1; i > 0; i--) {
+        const way = sailing.route(w.up, leg.points[i])
+        if (way) { leg.points = way; stop = 1; return }
+      }
+      // 這個小灣開不出去：能下船就下船，改用走的
+      const dock = tries < 4 ? sailing.dockable(w)?.clone() : null
+      if (dock) { const goal = target.clone(), then = arrived ?? undefined; ashore(dock); if (!travel(goal, then, near_, true)) cancel() }
       return
     }
     if (s.mode === 'sail') ashore(leg.points[0])
     const p = leg.points[stop]
     if (!p) { legs.shift(); stop = 0; return step() }
-    walk.goTo(p, stop === leg.points.length - 1 ? (legs.length === 1 ? near_ : 0.012) : 0.03, () => { stop++; step() })
+    walk.goTo(p, stop === leg.points.length - 1 ? (legs.length === 1 ? near_ : 0.012) : 0.03, () => { stop++; step() }, detour)
   }
   const ashore = (d: THREE.Vector3) => {
     hopOver()
@@ -578,7 +648,7 @@ export function createWorld(
     const left = p ? w.up.angleTo(p) : 0
     if (left < closest - 0.004) { closest = left; stall = 0 } else stall += dt
     // 快到岸，或在淺水邊推不動了：能下船就下船，從那裡重新找路；真的過不去就停下來
-    if ((last && legs.length > 1 && left < 0.22) || stall > 2.2) {
+    if ((last && legs.length > 1 && left < 0.22) || stall > 4) {
       const dock = legs.length > 1 ? sailing.dockable(w)?.clone() : null
       if (dock && tries < 4) {
         const goal = target.clone(), then = arrived ?? undefined
@@ -586,7 +656,7 @@ export function createWorld(
         if (!travel(goal, then, near_, true)) cancel()
         return
       }
-      if (stall > 5) return cancel()
+      if (stall > 8) return cancel()
     }
     if (!p || left < (last ? 0.055 : 0.07)) {
       if (!last) { stop++; closest = 9; return }
@@ -594,10 +664,9 @@ export function createWorld(
       stop = 0
       return step()
     }
-    v.copy(p).addScaledVector(w.up, -p.dot(w.up)).normalize()
-    const side = u.crossVectors(w.forward, w.up).dot(v), ahead = w.forward.dot(v)
-    input.x = THREE.MathUtils.clamp(Math.atan2(side, ahead) * 2.2, -1, 1)
-    input.y = Math.max(0.25, ahead) * (last ? Math.min(1, 0.3 + left * 5) : 1)
+    // 轉舵、減速、頂到岸就倒車，都交給船自己的自動駕駛
+    if (steering !== p) { steering = p; sailing.sailTo(p) }
+    else if (!sailing.course && stall > 0.5) sailing.sailTo(p)
   }
 
   const run = (spot: Spot, hit?: THREE.Intersection) => {
@@ -664,8 +733,9 @@ export function createWorld(
       p.position(v)
       if (room) v.y = 0
       u.copy(here)
-      const d = v.distanceTo(u) - (s.prompt?.id === p.id ? 0.05 : 0)
-      if (d < p.reach && d < far) { best = p; far = d }
+      // 貓常在門口繞，兩個都按得到時以門為主
+      const d = v.distanceTo(u) - (s.prompt?.id === p.id ? 0.05 : 0) + (p.action.type === 'pet' ? 0.15 : 0)
+      if (d - (p.action.type === 'pet' ? 0.15 : 0) < p.reach && d < far) { best = p; far = d }
     }
     return best
   }
@@ -677,7 +747,7 @@ export function createWorld(
   }
 
   // ── 指標 ──
-  const ray = new THREE.Raycaster()
+  const ray = new THREE.Raycaster(), pierWood = sea.root.getObjectByName('pier')
   const owner = (o: THREE.Object3D | null) => {
     for (; o; o = o.parent) for (const p of all()) if (p.pick.includes(o) && usable(p)) return p
     return null
@@ -730,7 +800,10 @@ export function createWorld(
       if (floor) aim = { x: v.x, z: v.z, near: 0.03 }
       return
     }
-    const earth = s.mode === 'walk' || s.mode === 'sail' ? ray.intersectObject(land, false)[0] : null
+    let earth = s.mode === 'walk' || s.mode === 'sail' ? ray.intersectObject(land, false)[0] : null
+    // 碼頭的木板也是可以走的地方，不要點穿到後面的海
+    const planks = earth && pierWood ? ray.intersectObject(pierWood, false)[0] : null
+    if (planks && planks.distance < earth!.distance) earth = planks
     // 海面比海底高，點到水就以水面為準
     const water = earth && ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), SEA), v) ? v.clone() : null
     const wetHit = !!water && !!earth && water.distanceTo(ray.ray.origin) < earth.distance - 0.004
@@ -849,6 +922,7 @@ export function createWorld(
         traveller.update(dt, time, { speed: climb.busy ? at.speed : at.real })
         f.dt = dt; f.time = time; f.night = clock.read().night; f.mode = s.mode; f.talking = null
         // 室內沒有大氣，也不需要透開遮擋
+        live.uGoneK.value.set(0, 0, 0, 0)
         live.uCore.value.set(0, 0, -1e6)
         live.uWho.value.w = 0
         room.update(f)
@@ -945,7 +1019,7 @@ export function createWorld(
       }
       const shot: Shot = s.talking || s.petting ? shots.talk : s.mode === 'sail' ? shots.sail : shots.walk
       if (s.talking) residents.positionOf(s.talking, focus)
-      behind(want, w.up, walk.look, base, shot, pitch, camera.aspect, ground, s.talking || s.petting ? focus : null, walls)
+      behind(want, w.up, walk.look, base, shot, pitch, camera.aspect, ground, s.talking || s.petting ? focus : null)
       }
       if (flight.k < 1) {
         blend(cam, orbitPose, want, flight.k)
@@ -970,6 +1044,12 @@ export function createWorld(
       camera.fov = 30
       camera.near = 0.1
     }
+    // 對話面板蓋住畫面下半部時，把畫面往上移，兩個人的臉才看得到
+    if (s.talking && (panelAt -= dt) < 0) { panelAt = 0.2; const el = document.querySelector('.w-talk'); panel = el ? Math.max(0, 1 - el.getBoundingClientRect().top / innerHeight) : 0 }
+    const up_ = s.talking && onGround ? (camera.aspect < 1 ? panel * 0.5 : Math.max(0, panel - 0.22) * 0.5) : 0
+    raised += (up_ - raised) * (still ? 1 : 1 - Math.exp(-dt * 5))
+    if (raised > 0.002) camera.setViewOffset(innerWidth, innerHeight, 0, raised * innerHeight, innerWidth, innerHeight)
+    else if (camera.view?.enabled) camera.clearViewOffset()
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     planet.updateMatrixWorld()
@@ -1027,6 +1107,7 @@ export function createWorld(
     live.uNight.value = day.night
     live.uCore.value.copy(planet.position).applyMatrix4(camera.matrixWorldInverse)
     live.uAir.value.copy(day.low)
+    clearView(dt, onGround && flight.k > 0.98 && s.mode !== 'tower' && s.mode !== 'leaving' && s.mode !== 'landing')
     v.copy(traveller.root.position).addScaledVector(w.up, 0.07)
     if (s.talking || s.petting) v.lerp(u.copy(focus).addScaledVector(w.up, 0.07), 0.5)
     v.applyMatrix4(camera.matrixWorldInverse)
@@ -1175,7 +1256,9 @@ export function createWorld(
         }
         putAt(at, d)
         set({ mode: 'walk', talking: null, exhibit: null, contact: false })
-        behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null, walls)
+        // 船長說「上船」：直接坐上去，不用再按一次
+        if (id === 'boat') { embark(); hop.t = 1; behind(cam, w.up, walk.look, SEA, shots.sail, pitch, camera.aspect, ground, null) }
+        else behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground, null)
         tight = 1
       })
     },

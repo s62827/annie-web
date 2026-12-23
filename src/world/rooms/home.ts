@@ -1,6 +1,7 @@
 // 燈塔：藍調時刻的圓形房間，暖光從頭頂的燈室灑下來
 import * as THREE from 'three'
 import { profile } from '../../data'
+import { exhibits } from '../../content/exhibits'
 import type { Frame } from '../types'
 import { C, type P, type Rect } from './sculpt'
 import { deg, doorway, garden, island, lines, ringInlay, round, roundAt, roundFloor, roundWall } from './shell'
@@ -286,7 +287,8 @@ export function home(): Room {
       if (photos[i]) st.photo(keep.mesh, photos[i], 0.037, 0.031, [x, y + 0.0006, 0.0355], -0.16)
     }
   })
-  st.read('me', '看', [keep], roundAt(29, 0.35))
+  if (exhibits.some((e) => e.id === 'me')) st.read('me', '看', [keep], roundAt(29, 0.35))
+  else st.play('me', '在壁爐邊取暖', [keep], roundAt(29, 0.35))
 
   // ── 桌子與航海日誌 ──
   const tx = 0.272, tz = 0.0

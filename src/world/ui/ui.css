@@ -380,3 +380,16 @@ fieldset:disabled .w-slider input { cursor: default; }
   .w-map li:hover small { color: inherit; }
   .w-map li:hover .w-btn { background: none; color: transparent; }
 }
+
+/* 筆電：對話框也矮一點，問題排成兩欄，才看得到兩個人的臉 */
+@media (min-width: 900px) and (max-height: 800px) {
+  .w-talk { padding: 16px 28px calc(18px + var(--foot)); grid-template-columns: 44fr 56fr; column-gap: 48px; row-gap: 8px; background: linear-gradient(90deg, var(--paper) 0 44%, #fbf2e7 44%); }
+  .w-ui .w-who { font-size: 24px; }
+  .w-say { gap: 6px; }
+  .w-say > p:first-child { font-size: 19px; line-height: 1.6; min-height: 4.8em; }
+  .w-say .w-row, .w-say .w-btn { min-height: 42px; }
+  .w-asks { grid-template-columns: 1fr 1fr; gap: 7px; }
+  .w-asks button { height: 100%; min-height: 44px; padding: 5px 16px 7px; font-size: 16px; line-height: 1.35; }
+  .w-asks small { position: absolute; clip-path: inset(50%); }
+  .w-exit { min-height: 38px; }
+}

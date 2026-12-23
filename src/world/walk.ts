@@ -27,7 +27,7 @@ export function createWalk(ground: Ground, sea: number, blockers: Blocker[], dec
   let goal: THREE.Vector3 | null = null
   let stuck = 0
   let radius = 3
-  let arrive: (() => void) | null = null
+  let arrive: (() => void) | null = null, giveUp: (() => void) | null = null
   let stopAt = 0
   let ghost = false
   let real = 0
@@ -80,11 +80,12 @@ export function createWalk(ground: Ground, sea: number, blockers: Blocker[], dec
       arrive = null
       radius = height(w.up)
     },
-    /** 走到指定方向，到了之後做一件事 */
-    goTo(dir: THREE.Vector3, near = 0.02, then?: () => void) {
+    /** 走到指定方向，到了之後做一件事；一直被擋住就放棄，改叫 fail */
+    goTo(dir: THREE.Vector3, near = 0.02, then?: () => void, fail?: () => void) {
       goal = goalDir.copy(dir).normalize()
       stopAt = near
       arrive = then ?? null
+      giveUp = fail ?? null
       stuck = 0
     },
     stop() { goal = null; arrive = null },
@@ -169,7 +170,7 @@ export function createWalk(ground: Ground, sea: number, blockers: Blocker[], dec
         }
         carry(next)
         stuck = bumped ? stuck + dt : Math.max(0, stuck - dt * 2)
-        if (goal && stuck > 1.6) { goal = null; arrive = null }
+        if (goal && stuck > 1.6) { const fail = giveUp; goal = null; arrive = giveUp = null; fail?.() }
       }
 
       real += ((was.distanceTo(w.up) * radius) / Math.max(dt, 1e-3) - real) * (1 - Math.exp(-dt * 14))

@@ -178,6 +178,10 @@ export const live = {
   uAir: { value: new THREE.Color('#fff') },
   /** 主角的位置（鏡頭座標）與透視範圍，擋在前面的東西會透開；w 為 0 時不作用 */
   uWho: { value: new THREE.Vector4(0, 0, -1, 0) },
+  /** 擋在鏡頭和主角中間的房子（最多兩棟）整棟淡出：xyz 是從星球中心看過去的方向（鏡頭座標），w 是範圍的餘弦 */
+  uGone: { value: [new THREE.Vector4(0, 0, 1, 1), new THREE.Vector4(0, 0, 1, 1)] },
+  /** 每棟兩個數字：淡出多少（0 到 1）、地基的高度（以下的留著，腳才有地方踩） */
+  uGoneK: { value: new THREE.Vector4() },
 }
 
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0]
@@ -186,10 +190,19 @@ const haze = (s: Shader) => {
   s.uniforms.uCore = live.uCore
   s.uniforms.uAir = live.uAir
   s.uniforms.uWho = live.uWho
+  s.uniforms.uGone = live.uGone
+  s.uniforms.uGoneK = live.uGoneK
   s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform vec3 uCore, uAir; uniform vec4 uWho;')
+    .replace('#include <common>', '#include <common>\nuniform vec3 uCore, uAir; uniform vec4 uWho, uGone[2], uGoneK;')
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       #ifndef SOLID
+      vec2 g = mod(floor(gl_FragCoord.xy), 4.);
+      float d = mod(g.x * 5. + g.y * 7. + mod(g.x * g.y, 3.) * 3., 16.) / 16.;
+      if (uGoneK.x > 0. || uGoneK.z > 0.) {
+        vec3 q = -vViewPosition - uCore; float len = length(q);
+        if (uGoneK.x > d && len > uGoneK.y && dot(q, uGone[0].xyz) > len * uGone[0].w) discard;
+        if (uGoneK.z > d && len > uGoneK.w && dot(q, uGone[1].xyz) > len * uGone[1].w) discard;
+      }
       if (uWho.w > 0.) {
         float depth = vViewPosition.z / -uWho.z; // 0 在鏡頭，1 在主角
         if (depth < .9) {
@@ -197,8 +210,6 @@ const haze = (s: Shader) => {
           // 越靠近鏡頭，讓開的範圍越大，樹貼到臉上時才不會佔滿畫面
           float wide = uWho.w * mix(3.4, 1., smoothstep(.2, .82, depth));
           float keep = smoothstep(wide * .6, wide, off) + smoothstep(.74, .92, depth);
-          vec2 g = mod(floor(gl_FragCoord.xy), 4.);
-          float d = mod(g.x * 5. + g.y * 7. + mod(g.x * g.y, 3.) * 3., 16.) / 16.;
           if (keep < d + .03) discard;
         }
       }

@@ -18,7 +18,8 @@ export const exhibits: Exhibit[] = [
   { id: 'portrait', room: 'home', name: '牆上的畫像', title: `${site.name}，${site.role}`, body: [site.statement.join(''), site.about] },
   { id: 'diploma', room: 'home', name: '在學證明', title: '學歷', body: profile.education.length ? profile.education.map((e) => [e.school, e.degree, e.period].filter(Boolean).join('　')) : [pending] },
   { id: 'logbook', room: 'home', name: '航海日誌', title: '經歷', body: [`${p.period}　${p.role}，${p.title}。`, ...profile.experience.map((e) => `${[e.period, [e.company, e.title].filter(Boolean).join('，')].filter(Boolean).join('　')}。${e.body}`)] },
-  { id: 'me', room: 'home', name: '壁爐上的小東西', title: '關於 Annie 的小事', body: profile.aboutMe.length ? profile.aboutMe : [pending] },
+  // 還沒寫就不放，免得訪客點開只看到「不知道」
+  ...(profile.aboutMe.length ? [{ id: 'me', room: 'home' as const, name: '壁爐上的小東西', title: '關於 Annie 的小事', body: profile.aboutMe }] : []),
 
   { id: 'python', room: 'about', name: '主齒輪', title: 'Python 與 FastAPI', body: ['後端服務用 Python 和 FastAPI 寫成。', '目前專案的 API 有 4,400 多項自動測試。'] },
   { id: 'postgres', room: 'about', name: '穀倉', title: 'PostgreSQL', body: ['資料放在 PostgreSQL。', '共用題庫和客戶自己的修改分成兩個資料庫，系統更新不會蓋掉老師改過的內容。'] },
