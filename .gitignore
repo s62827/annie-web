@@ -1,0 +1,10 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# 本機登入用的小工具，不進版本庫
+github-login.*

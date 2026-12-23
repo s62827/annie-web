@@ -1,0 +1,32 @@
+{
+  "name": "annie-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run content:pull && tsc --noEmit && vite build --assetsInlineLimit 0 && node --env-file-if-exists=.env scripts/prerender.mjs",
+    "preview": "vite preview",
+    "test": "node --test \"scripts/**/*.test.mjs\"",
+    "security": "npm audit && npm audit signatures",
+    "content:pull": "node --env-file-if-exists=.env scripts/pull-content.mjs",
+    "db:setup": "node --env-file-if-exists=.env scripts/db-setup.mjs",
+    "db:seed": "node --env-file-if-exists=.env scripts/db-seed.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/chiron-goround-tc": "5.3.2",
+    "gsap": "3.15.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "postgres": "3.4.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.3"
+  }
+}

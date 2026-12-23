@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import '@fontsource-variable/chiron-goround-tc/index.css'
+import { exhibits, rooms } from '../content/exhibits'
+import { projects } from '../data'
+import { residents } from '../data/residents'
+import { site } from '../data'
+import { go, reducedMotion, useQuery } from './query'
+import { createWorld, type World, type WorldState } from '../world/createWorld'
+import { getSettings, useSettings } from '../world/settings'
+import { ContactCard, Dialogue, Guide, Hud, LandButton, Panel, Settings, Stick, Veil } from '../world/ui'
+import { ProjectSheet } from './ProjectSheet'
+import { Space } from './Space'
+import './site.css'
+
+const isTouch = () => matchMedia('(pointer: coarse)').matches
+
+export default function App() {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const pins = useRef<(HTMLElement | null)[]>([])
+  const world = useRef<World>(null)
+  const stage = useRef(0)
+  const [state, setState] = useState<WorldState | null>(null)
+  const [met, setMet] = useState<string[]>([])
+  const [guide, setGuide] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const settings = useSettings()
+  const [touch, setTouch] = useState(isTouch)
+  const q = useQuery()
+  const slug = q.get('project')
+  const open = projects.find((p) => p.slug === slug)
+
+  useEffect(() => {
+    const w = (world.current = createWorld(canvas.current!, { pins: () => pins.current, still: reducedMotion() || getSettings().calm, onChange: setState, onKeyName: (k) => (k === 'map' ? setGuide(true) : setMenu(true)) }))
+    w.setStage(stage.current)
+    // 網址帶著 ?land 就直接站在島上，方便分享
+    if (new URLSearchParams(location.search).has('land')) w.land(true)
+    return () => w.dispose()
+  }, [])
+
+  // 直接打開 ?land 時，世界還沒準備好之前也不要閃過太空頁
+  const [direct] = useState(() => new URLSearchParams(location.search).has('land'))
+  const mode = state?.mode ?? (direct ? 'walk' : 'orbit')
+  const down = mode !== 'orbit'
+  useEffect(() => { if (!down) world.current?.zoom(!!open) }, [open?.slug, down])
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-landed', down)
+    return () => document.documentElement.removeAttribute('data-landed')
+  }, [down])
+  useEffect(() => {
+    const on = (e: PointerEvent) => setTouch(e.pointerType === 'touch')
+    addEventListener('pointerdown', on)
+    return () => removeEventListener('pointerdown', on)
+  }, [])
+
+  const land = () => { world.current!.land(); go({ land: '', project: null }) }
+  const leave = () => { setGuide(false); world.current!.leave(); go({ land: null }) }
+  const project = useCallback((s: string) => go({ project: s }), [])
+  const talker = residents.find((r) => r.id === state?.talking)
+  const exhibit = exhibits.find((x) => x.id === state?.exhibit)
+
+  return (
+    <div className="site" data-dark={state?.dark && !open ? '' : undefined}>
+      <canvas ref={canvas} className="s-canvas" aria-label={down ? 'Annie 的小行星，可以走動、和居民聊天' : undefined} role={down ? 'img' : undefined} aria-hidden={down ? undefined : true} />
+      <Space
+        hidden={!!open || down}
+        pins={pins}
+        onStage={(v) => { stage.current = v; world.current?.setStage(v) }}
+        onProject={project}
+        land={<LandButton onLand={land} />}
+        onMenu={() => setMenu(true)}
+      />
+      <div className="s-world" inert={open ? true : undefined}>
+        {down && state && (
+          <Hud
+            mode={mode} touch={touch} prompt={state.prompt}
+            muted={!!talker || !!exhibit || !!state?.contact || guide || menu || state.veil !== null}
+            onAct={() => world.current!.act()} onLeave={leave} onGuide={() => setGuide(true)} onMenu={() => setMenu(true)}
+          />
+        )}
+        {down && state && touch && !talker && !exhibit && !guide && !menu && ['walk', 'sail', 'inside', 'tower'].includes(mode) && (
+          <Stick onChange={(x, y) => world.current!.setInput(x, y)} />
+        )}
+        {talker && (
+          <Dialogue
+            key={talker.id} resident={talker}
+            onClose={() => { setMet((m) => (m.includes(talker.id) ? m : [...m, talker.id])); world.current!.endTalk() }}
+            onProject={project}
+            onBoard={() => { world.current!.endTalk(); world.current!.go('boat') }}
+            onContact={() => world.current!.openContact()}
+            onLine={(n) => world.current?.voice(talker.id, n)}
+          />
+        )}
+        {exhibit && <Panel exhibit={exhibit} onClose={() => world.current!.closePanel()} onProject={project} />}
+        {state?.contact && <ContactCard contacts={site.contacts} onClose={() => world.current!.closePanel()} />}
+        {guide && (
+          <Guide
+            residents={residents} met={met} places={rooms} onClose={() => setGuide(false)}
+            onGo={(to) => { setGuide(false); world.current!.go('resident' in to ? to.resident : to.room) }}
+          />
+        )}
+      </div>
+      {menu && <div className="s-world"><Settings
+        onClose={() => setMenu(false)} minutes={state?.minutes ?? 0} label={state?.label ?? ''}
+        onTime={(m) => world.current!.setClock(m)} onWeather={(k) => world.current!.setWeather(k)}
+      /></div>}
+      {settings.showFps && <Fps read={() => world.current?.fps ?? 0} />}
+      <Veil active={state ? state.veil !== null || (direct && !state.ready) : direct} label={state?.veil ?? (direct ? '準備降落' : '')} />
+      {open && <ProjectSheet project={open} onClose={() => go({ project: null })} />}
+    </div>
+  )
+}
+
+function Fps({ read }: { read: () => number }) {
+  const [n, set] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => set(read()), 500)
+    return () => clearInterval(t)
+  }, [])
+  return <output className="s-fps">{n} FPS</output>
+}

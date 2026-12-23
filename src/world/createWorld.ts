@@ -1,0 +1,982 @@
+import * as THREE from 'three'
+import { gsap } from 'gsap'
+import { residents as people } from '../data/residents'
+import { createBirds } from './birds'
+import { createGround } from './ground'
+import { createLandmarks } from './landmarks'
+import { createNav, type Leg } from './nav'
+import { orbitFrame, type Tick } from './orbit'
+import { createBalloon, createRoom, createSailing, createTraveller, type Room } from './parts'
+import { createResidents } from './residents'
+import { createSea, pierSite } from './sea'
+import { getSettings, onSettings, type KeyName } from './settings'
+import { createReactions } from './reactions'
+import { createSky } from './sky'
+import { createSound } from './sound'
+import { taipeiWeather } from './taipei'
+import { createWeather } from './weather'
+import { createQuality } from './quality'
+import { behind, blend, newPose, shots, type Shot } from './rig'
+import { createDaylight } from './daylight'
+import { createTrees } from './scenery'
+import { createLand, createOcean, live, R, SEA, sites, surface } from './terrain'
+import type { Frame, Mode, RoomId, Spot } from './types'
+import { createWalk, flatten, type Input } from './walk'
+
+/** 介面需要知道的狀態，有變才會通知 React */
+export type WorldState = {
+  mode: Mode
+  room: RoomId | null
+  prompt: { id: string; label: string } | null
+  veil: string | null
+  talking: string | null
+  exhibit: string | null
+  contact: boolean
+  moved: boolean
+  dark: boolean
+  /** 台北時間（午夜起算的分鐘）與時段 */
+  minutes: number
+  label: string
+  /** 自動前往目的地的途中 */
+  going: boolean
+  /** 著色器編譯完成，可以看了 */
+  ready: boolean
+  petting: boolean
+}
+export type World = ReturnType<typeof createWorld>
+
+const VEIL = 0.72
+const doorNames: Record<RoomId, string> = { home: '進燈塔', about: '進風車', project: '進天文台', blog: '進小屋' }
+const arrows: Record<string, KeyName> = { ArrowUp: 'forward', ArrowDown: 'back', ArrowLeft: 'left', ArrowRight: 'right', ShiftRight: 'run' }
+const axis: Partial<Record<KeyName, [number, number]>> = { forward: [0, 1], back: [0, -1], left: [-1, 0], right: [1, 0] }
+const nameOf = (code: string) => arrows[code] ?? (Object.entries(getSettings().keys).find(([, c]) => c === code)?.[0] as KeyName | undefined)
+
+export function createWorld(
+  canvas: HTMLCanvasElement,
+  { pins, still, onChange, onKeyName }: {
+    pins: () => (HTMLElement | null)[]
+    still: boolean
+    onChange: (s: WorldState) => void
+    /** 地圖、選單這類由介面處理的按鍵 */
+    onKeyName: (k: KeyName) => void
+  },
+) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+  // 正式版不檢查著色器錯誤：檢查會強迫等編譯完成，畫面就會卡住
+  renderer.debug.checkShaderErrors = import.meta.env.DEV
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 80)
+
+  // ── 天空：台北現在的時間 ──
+  const clock = createDaylight()
+  const sky = createSky()
+  scene.add(sky.group)
+
+  // ── 星球 ──
+  const planet = new THREE.Group()
+  const land = createLand()
+  const ocean = createOcean()
+  for (const m of [land.material, ocean.material].flat()) m.defines = { ...m.defines, SOLID: '' }
+  planet.add(land, ocean)
+  const ground = createGround(land)
+  // 碼頭是和船長聊天、上船的地方，四周留空，鏡頭才不會被樹擋住
+  const woods = createTrees(planet, [{ dir: pierSite(ground).dir, radius: 0.26 }])
+  const landmarks = createLandmarks(planet)
+  scene.add(planet)
+  const birds = createBirds()
+  scene.add(birds.mesh)
+
+  const solids = [...landmarks.solids, ...woods.spots]
+  const sea = createSea(ground, land)
+  const weather = createWeather(ground)
+  weather.avoid(weather.faces())
+  taipeiWeather().then((k) => weather.set(k))
+  const sound = createSound()
+  const reactions = createReactions(landmarks, woods, (n) => sound.play(n))
+  planet.add(reactions.root)
+  weather.thunder((d) => { if (d < 4.5) sound.play('thunder') })
+  const residents = createResidents(ground, solids)
+  /** 居民和貓會走動，所以每一格更新位置；radius 是身體的寬度（弧度） */
+  const crowd = [...people.map((p) => p.id), 'cat'].map((id) => ({ id, dir: new THREE.Vector3(0, -1, 0), radius: id === 'cat' ? 0.006 : 0.017 }))
+  const traveller = createTraveller()
+  // 人物不參與「擋住鏡頭就透開」，不然帽子和臉上會出現網點
+  for (const root of [residents.root, traveller.root])
+    root.traverse((o) => { for (const m of [(o as THREE.Mesh).material ?? []].flat()) m.defines = { ...m.defines, SOLID: '' } })
+  traveller.root.visible = false
+  const balloon = createBalloon()
+  balloon.root.visible = false
+  planet.add(sea.root, weather.root, residents.root, traveller.root, balloon.root)
+  const sailing = createSailing(landmarks.boat, sea)
+  const walk = createWalk(ground, SEA, [...solids, ...crowd], [sea.deck], landmarks.pads)
+  const w = walk.walker
+
+  const sun = new THREE.DirectionalLight('#fff', 3)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.bias = -0.0006
+  sun.shadow.normalBias = 0.03
+  const hemi = new THREE.HemisphereLight('#fff', '#fff', 1.4)
+  scene.add(sun, sun.target, hemi)
+
+  /** 點地面要走過去時，在地上留一圈記號 */
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.03, 0.04, 20).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: '#fffaf4', transparent: true, opacity: 0, depthWrite: false }),
+  )
+  planet.add(ring)
+
+  // ── 狀態 ──
+  const s: WorldState = { mode: 'orbit', room: null, prompt: null, veil: null, talking: null, exhibit: null, contact: false, moved: false, dark: false, minutes: 0, label: '', going: false, ready: false, petting: false }
+  let told = ''
+  const tell = () => {
+    const now = JSON.stringify(s)
+    if (now === told) return
+    told = now
+    onChange({ ...s })
+  }
+  const set = (patch: Partial<WorldState>) => { Object.assign(s, patch); tell() }
+
+  const orbit = { stage: 0, zoom: 0, intro: still ? 1 : 0 }
+  const flight = { k: 0, high: 0 }
+  let goalStage = 0, active = 0, time = 0, pitch = 0.42, tight = 1
+  const pointer = new THREE.Vector2(), lean = new THREE.Vector2()
+  const held = new Set<KeyName>()
+  const stick: Input = { x: 0, y: 0 }, input: Input = { x: 0, y: 0 }
+  const v = new THREE.Vector3(), u = new THREE.Vector3(), east = new THREE.Vector3(), focus = new THREE.Vector3()
+  const euler = new THREE.Euler(), extra = new THREE.Quaternion(), mtx = new THREE.Matrix4(), inv = new THREE.Matrix4()
+  const orbitPose = newPose(), want = newPose(), cam = newPose()
+  const skyUp = new THREE.Vector3(), skyEast = new THREE.Vector3(), disc = { x: 0, y: -4, r: 3 }
+  const ear = { mode: 'orbit' as Mode, room: null as RoomId | null, night: 0, rain: 0, seaNear: 0, height: 1 }
+  let paces = 0, running = false, backing = 0
+  const orbitQ = new THREE.Quaternion(), orbitP = new THREE.Vector3()
+  const f: Frame = { dt: 0, time: 0, still, night: 0, mode: 'orbit', walker: w, talking: null }
+  const grounded = () => s.mode !== 'orbit'
+
+  // ── 門 ──
+  const doorSpots: Spot[] = (Object.keys(landmarks.doors) as RoomId[]).map((room) => {
+    const leaf = landmarks.doors[room], p = landmarks.entries[room].out
+    return { id: `door-${room}`, label: doorNames[room], position: (o) => o.copy(p), reach: 0.3, pick: [leaf], action: { type: 'enter', room } }
+  })
+  /** 站在水邊時，隨時可以叫船 */
+  const shore: Spot = {
+    id: 'ferry', label: '坐船出海', reach: 0.3, pick: [], action: { type: 'board' },
+    position: (o) => o.copy(w.up).multiplyScalar(walk.radius).addScaledVector(w.forward, 0.27),
+    enabled: () => { v.copy(w.up).addScaledVector(w.forward, 0.05).normalize(); return ground.radius(v) < SEA - 0.01 && !walk.open(v) },
+  }
+  const spots: Spot[] = [shore, ...sailing.spots, ...residents.spots, ...doorSpots, ...sea.spots, ...weather.spots, ...reactions.spots]
+
+  // ── 降落與離開 ──
+  /** 燈塔前面的空地，找一個不在水裡的位置 */
+  const landing = (() => {
+    const c = sites.home.dir
+    const e = new THREE.Vector3(0, 1, 0).cross(c).normalize(), n = new THREE.Vector3().crossVectors(c, e)
+    for (let a = 0.21; a > 0.12; a -= 0.01)
+      for (const side of [0, 0.35, -0.35, 0.7, -0.7]) {
+        const d = c.clone().addScaledVector(n, -a * Math.cos(side)).addScaledVector(e, a * Math.sin(side)).normalize()
+        if (walk.open(d) && ground.radius(d) > SEA + 0.03) return d
+      }
+    return c.clone().addScaledVector(n, -0.13).normalize()
+  })()
+
+  const putAt = (dir: THREE.Vector3, face: THREE.Vector3) => {
+    walk.place(dir, v.subVectors(face, dir))
+    traveller.root.visible = true
+  }
+  const land_ = (quick = false) => {
+    if (s.mode !== 'orbit') return
+    putAt(landing, sites.home.dir)
+    gsap.killTweensOf(flight)
+    set({ mode: 'landing', prompt: null })
+    tight = 1
+    if (still || quick) {
+      flight.k = 1
+      flight.high = 0
+      set({ mode: 'walk' })
+      return
+    }
+    flight.high = 1.5
+    balloon.root.visible = true
+    sound.play('takeoff')
+    gsap.to(flight, { k: 1, duration: 3.6, ease: 'power2.inOut' })
+    gsap.to(flight, {
+      high: 0, duration: 3.9, ease: 'sine.inOut',
+      onComplete: () => { balloon.root.visible = false; traveller.hop(); sound.play('land'); set({ mode: 'walk' }) },
+    })
+  }
+  const leave = () => {
+    if (s.mode === 'orbit' || s.mode === 'landing' || s.mode === 'leaving') return
+    if (s.mode === 'inside') return through('', () => { exitRoom(); lift() })
+    if (s.mode === 'tower') { exitTower(); return lift() }
+    lift()
+  }
+  const lift = () => {
+    if (s.mode === 'sail') sailing.leave()
+    set({ mode: 'leaving', prompt: null, talking: null, exhibit: null, contact: false })
+    const done = () => { flight.k = 0; traveller.root.visible = balloon.root.visible = false; flight.high = 0; set({ mode: 'orbit' }) }
+    gsap.killTweensOf(flight)
+    if (still) return done()
+    balloon.root.visible = true
+    sound.play('takeoff')
+    gsap.to(flight, { high: 1.6, duration: 2, ease: 'power2.in' })
+    gsap.to(flight, { k: 0, duration: 3, ease: 'power2.inOut', onComplete: done })
+  }
+
+  // ── 轉場與室內 ──
+  let busy = false
+  const timers = new Set<number>()
+  const later = (ms: number, then: () => void) => { const t = window.setTimeout(() => { timers.delete(t); then() }, ms); timers.add(t) }
+  const through = (label: string, swap: () => void, prepare?: () => Promise<unknown>) => {
+    if (busy) return
+    busy = true
+    set({ veil: label, prompt: null })
+    // 用真實時間計時，畫面跑得慢的電腦也不會卡在轉場
+    later(still ? 50 : VEIL * 1000, () => {
+      const go = () => {
+        swap()
+        later(still ? 50 : 180, () => { busy = false; set({ veil: null }) })
+      }
+      const wait = prepare?.()
+      if (!wait) return go()
+      let gone = false
+      const once = () => { if (!gone) { gone = true; go() } }
+      wait.then(once, once)
+      later(6000, once)
+    })
+  }
+  const built = new Map<RoomId, Room>()
+  let room: Room | null = null
+  /** 室內是平的，用 x、z 和朝向就夠了 */
+  const at = { x: 0, z: 0, turn: 0, speed: 0, real: 0 }
+  let aim: { x: number; z: number; near: number; then?: () => void } | null = null
+  const roomOf = (id: RoomId) => {
+    const r = built.get(id) ?? (createRoom(id) as Room)
+    built.set(id, r)
+    return r
+  }
+  const readyRoom = (id: RoomId) => {
+    const r = roomOf(id)
+    r.frameFor(innerWidth / innerHeight)
+    return renderer.compileAsync(r.scene, r.view)
+  }
+  const enterRoom = (id: RoomId) => {
+    room = roomOf(id)
+    Object.assign(at, { x: room.entry.x, z: room.entry.z, turn: room.entry.heading, speed: 0 })
+    aim = null
+    climb.t = 0
+    climb.busy = false
+    room.setLevel?.(0)
+    room.scene.add(traveller.root)
+    room.frameFor(innerWidth / innerHeight)
+    set({ mode: 'inside', room: id, prompt: null })
+  }
+  const exitRoom = () => {
+    const id = s.room
+    room = null
+    planet.add(traveller.root)
+    if (id) {
+      const out = doorSpots.find((p) => p.id === `door-${id}`)!.position(v).clone().normalize()
+      walk.place(out, u.subVectors(out, sites[id].dir))
+      behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground)
+      tight = 1
+    }
+    set({ room: null, exhibit: null, mode: 'walk' })
+  }
+  // ── 燈塔頂樓的陽台 ──
+  const tower = { a: Math.PI, yaw: 0, tip: 0 }
+  const climb = { t: 0, busy: false }
+  const balcony = (a: number, out: THREE.Vector3) => out.set(Math.sin(a) * 0.106, 0.876, Math.cos(a) * 0.106).applyMatrix4(landmarks.groups.home.matrix)
+  const toTower = () => {
+    room = null
+    planet.add(traveller.root)
+    traveller.root.visible = false
+    // 一開門就面向海灣
+    v.copy(sites.contact.dir).applyMatrix4(mtx.copy(landmarks.groups.home.matrix).invert())
+    Object.assign(tower, { a: Math.atan2(v.x, v.z), yaw: 0, tip: 0 })
+    walk.place(sites.home.dir, u.set(0, -1, 0))
+    set({ mode: 'tower', room: null, prompt: { id: 'tower-in', label: '回到塔裡' } })
+  }
+  const fromTower = () => {
+    traveller.root.visible = true
+    enterRoom('home')
+    climb.t = 1
+    room!.setLevel?.(1)
+  }
+  const exitTower = () => {
+    traveller.root.visible = true
+    walk.place(landing, u.subVectors(sites.home.dir, landing))
+    set({ mode: 'walk' })
+  }
+  const goStairs = (up: boolean) => {
+    if (!room?.stairs || climb.busy) return
+    climb.busy = true
+    set({ prompt: null })
+    gsap.to(climb, {
+      t: up ? 1 : 0, duration: still ? 0.01 : room.stairs.seconds, ease: 'sine.inOut',
+      onComplete: () => { climb.busy = false; if (!up && room) { room.stairs!.path(0, v); at.x = v.x; at.z = v.z } },
+    })
+  }
+
+  const roam = (r: Room, dt: number) => {
+    let mx = input.x, mz = -input.y
+    let go = Math.hypot(mx, mz)
+    if (go > 0.12) aim = null
+    else if (aim) {
+      mx = aim.x - at.x
+      mz = aim.z - at.z
+      const left = Math.hypot(mx, mz)
+      if (left < aim.near) { const then = aim.then; aim = null; then?.(); go = 0 }
+      else { mx /= left; mz /= left; go = Math.min(1, 0.4 + left * 5) }
+    } else go = 0
+    at.speed += ((go > 0.12 ? go : 0) * (running ? 0.6 : 0.36) - at.speed) * (1 - Math.exp(-dt * 9))
+    if (go > 0.12) {
+      const to = Math.atan2(mx, mz)
+      at.turn += Math.atan2(Math.sin(to - at.turn), Math.cos(to - at.turn)) * (1 - Math.exp(-dt * 11))
+    }
+    if (at.speed < 0.004) { at.speed = at.real = 0; return }
+    const bx = at.x, bz = at.z
+    at.x += Math.sin(at.turn) * at.speed * dt
+    at.z += Math.cos(at.turn) * at.speed * dt
+    for (const b of r.blockers) {
+      const dx = at.x - b.x, dz = at.z - b.z, d = Math.hypot(dx, dz) || 1e-4, min = b.r + 0.03
+      if (d < min) { at.x = b.x + (dx / d) * min; at.z = b.z + (dz / d) * min }
+    }
+    at.x = Math.min(r.bounds.maxX, Math.max(r.bounds.minX, at.x))
+    at.z = Math.min(r.bounds.maxZ, Math.max(r.bounds.minZ, at.z))
+    // 燈塔和天文台是圓的，風車後方有兩面斜牆：依牆的形狀擋住，不能只用方框
+    if (r.id === 'home' || r.id === 'project') {
+      const d = Math.hypot(at.x, at.z)
+      if (d > 0.462) { at.x *= 0.462 / d; at.z *= 0.462 / d }
+    } else if (r.id === 'about' && at.z < -0.2) {
+      const wide = 0.57 - 0.21 * ((-0.2 - at.z) / 0.26) - 0.075
+      at.x = Math.min(wide, Math.max(-wide, at.x))
+    }
+    const covered = Math.hypot(at.x - bx, at.z - bz) / Math.max(dt, 1e-3)
+    at.real += (Math.min(covered, at.speed) - at.real) * (1 - Math.exp(-dt * 14))
+    // 被家具卡住就停下來，直接做原本要做的事
+    if (aim && Math.hypot(at.x - bx, at.z - bz) < at.speed * dt * 0.12) { const then = aim.then; aim = null; then?.() }
+  }
+
+  // ── 互動 ──
+  const endTalk = () => {
+    if (!s.talking) return
+    residents.met(s.talking)
+    set({ talking: null })
+    tight = 0
+  }
+  let petLeft = 0, petGoing = false
+  const startPet = () => {
+    const pet = residents.petting
+    if (!pet || s.petting) return
+    cancel()
+    walk.stop()
+    petGoing = true
+    later(3000, () => { if (!s.petting) petGoing = false })
+    const stand = pet.start(w)
+    walk.goTo(stand, 0.004, () => {
+      pet.position(focus)
+      flatten(w.forward.subVectors(focus, u.copy(w.up).multiplyScalar(walk.radius)), w.up)
+      traveller.pet?.(true)
+      sound.play('meow')
+      gsap.delayedCall(0.7, () => sound.play('purr'))
+      petLeft = 4.6
+      tight = 0
+      set({ petting: true, prompt: null })
+    })
+  }
+  const endPet = () => {
+    if (!s.petting) return
+    petGoing = false
+    traveller.pet?.(false)
+    residents.petting?.stop()
+    tight = 0
+    set({ petting: false })
+  }
+
+  // ── 自動前往：走路、叫船、靠岸，一路接到目的地 ──
+  const nav = createNav(land, ground, SEA, solids, walk.open)
+  let legs: Leg[] = [], stop = 0, arrived: (() => void) | null = null
+  const cancel = () => { legs = []; arrived = null; if (s.going) set({ going: false }) }
+  let near_ = 0.012
+  /** near 是離目的地多近就算到了（弧度），找人說話時要留一段距離 */
+  const travel = (to: THREE.Vector3, then?: () => void, near = 0.012) => {
+    near_ = near
+    const path = nav.route(w.up, to, s.mode === 'sail')
+    if (!path) return false
+    legs = path
+    stop = 1
+    arrived = then ?? null
+    set({ going: true })
+    step()
+    return true
+  }
+  /** 開始目前這一段；做完會自己接下一段 */
+  const step = () => {
+    const leg = legs[0]
+    if (!leg) { const then = arrived; cancel(); then?.(); return }
+    if (leg.by === 'boat') {
+      if (s.mode !== 'sail') { sailing.board(w); tight = 0; sound.play('splash'); set({ mode: 'sail', prompt: null }) }
+      return
+    }
+    if (s.mode === 'sail') ashore(leg.points[0])
+    const p = leg.points[stop]
+    if (!p) { legs.shift(); stop = 0; return step() }
+    walk.goTo(p, stop === leg.points.length - 1 ? (legs.length === 1 ? near_ : 0.012) : 0.03, () => { stop++; step() })
+  }
+  const ashore = (d: THREE.Vector3) => {
+    sailing.leave()
+    walk.place(d, u.copy(d).addScaledVector(w.forward, 0.2))
+    tight = 0
+    set({ mode: 'walk' })
+  }
+  /** 開船時沿著航線轉舵 */
+  const helm = () => {
+    const leg = legs[0]
+    if (!leg || leg.by !== 'boat') return
+    const p = leg.points[stop]
+    const last = stop >= leg.points.length - 1
+    const left = p ? w.up.angleTo(p) : 0
+    if (!p || left < (last ? 0.055 : 0.07)) {
+      if (!last) return void stop++
+      legs.shift()
+      stop = 0
+      return step()
+    }
+    v.copy(p).addScaledVector(w.up, -p.dot(w.up)).normalize()
+    const side = u.crossVectors(w.forward, w.up).dot(v), ahead = w.forward.dot(v)
+    input.x = THREE.MathUtils.clamp(Math.atan2(side, ahead) * 2.2, -1, 1)
+    input.y = Math.max(0.25, ahead) * (last ? Math.min(1, 0.3 + left * 5) : 1)
+  }
+
+  const run = (spot: Spot, hit?: THREE.Intersection) => {
+    const a = spot.action
+    if (room && (a.type === 'read' || a.type === 'leave')) room.nudge(spot.id)
+    if (a.type === 'read') sound.play('page')
+    if (a.type === 'play') a.run(hit)
+    else if (a.type === 'talk') {
+      walk.stop()
+      residents.positionOf(a.resident, focus)
+      flatten(w.forward.subVectors(focus, u.copy(w.up).multiplyScalar(walk.radius)), w.up)
+      tight = 0
+      set({ talking: a.resident, prompt: null })
+    } else if (a.type === 'read') set({ exhibit: a.exhibit, prompt: null })
+    else if (a.type === 'enter') {
+      const leaf = landmarks.doors[a.room]
+      sound.play('door')
+      gsap.to(leaf.rotation, { y: -1.9, duration: 0.6, ease: 'back.out(1.6)' })
+      gsap.to(leaf.rotation, { y: 0, duration: 0.7, delay: 2.2, ease: 'power2.inOut' })
+      walk.ghost = true
+      walk.goTo(landmarks.entries[a.room].in, 0.004)
+      later(still ? 0 : 350, () => through(doorNames[a.room], () => { walk.ghost = false; walk.stop(); enterRoom(a.room) }, () => readyRoom(a.room)))
+    } else if (a.type === 'climb') goStairs(a.up)
+    else if (a.type === 'tower') {
+      sound.play('door')
+      through('走到陽台', toTower)
+    } else if (a.type === 'pet') startPet()
+    else if (a.type === 'leave') {
+      through('出門', exitRoom)
+    } else if (a.type === 'board') {
+      // 從腳下往外找最近的水面，船就停在那裡
+      const d = new THREE.Vector3()
+      find: for (let far = 0.03; far < 0.5; far += 0.02)
+        for (let k = 0; k < 12; k++) {
+          const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.52
+          d.copy(w.up).addScaledVector(u.copy(w.forward).applyAxisAngle(w.up, turn), far).normalize()
+          if (ground.radius(d) < SEA - 0.045) { flatten(w.forward.subVectors(d, w.up), d); w.up.copy(d); break find }
+        }
+      cancel()
+      sailing.board(w)
+      sound.play('splash')
+      tight = 0
+      set({ mode: 'sail', prompt: null })
+    }
+    else if (a.type === 'dock') {
+      const to = sailing.dockable(w)?.clone()
+      if (to) ashore(to)
+    }
+  }
+  const all = () => (room ? room.spots : spots)
+  const usable = (p: Spot) => (p.modes ?? [room ? 'inside' : 'walk']).includes(s.mode) && (p.enabled?.() ?? true)
+  const here = new THREE.Vector3()
+  const nearest = () => {
+    let best: Spot | null = null, far = Infinity
+    if (room) here.set(at.x, 0, at.z)
+    else here.copy(w.up).multiplyScalar(walk.radius)
+    for (const p of all()) {
+      if (!p.reach || !usable(p)) continue
+      p.position(v)
+      if (room) v.y = 0
+      u.copy(here)
+      const d = v.distanceTo(u) - (s.prompt?.id === p.id ? 0.05 : 0)
+      if (d < p.reach && d < far) { best = p; far = d }
+    }
+    return best
+  }
+  const act = () => {
+    if (s.mode === 'tower' && !s.veil) { sound.play('door'); return through('回到塔裡', fromTower, () => readyRoom('home')) }
+    const p = nearest(); if (p && !s.talking && !s.veil) run(p)
+  }
+
+  // ── 指標 ──
+  const ray = new THREE.Raycaster()
+  const owner = (o: THREE.Object3D | null) => {
+    for (; o; o = o.parent) for (const p of all()) if (p.pick.includes(o) && usable(p)) return p
+    return null
+  }
+  const probe = (x: number, y: number) => {
+    ray.setFromCamera(pointer.set((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), room ? room.view : camera)
+    const list = all().filter(usable).flatMap((p) => p.pick)
+    return ray.intersectObjects(list, true)[0] ?? null
+  }
+  let drag: { x: number; y: number; moved: number } | null = null
+  const onDown = (e: PointerEvent) => { drag = { x: e.clientX, y: e.clientY, moved: 0 } }
+  let look = 0
+  const onMove = (e: PointerEvent) => {
+    pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2)
+    active = 1
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+      drag.moved += Math.abs(dx) + Math.abs(dy)
+      drag.x = e.clientX
+      drag.y = e.clientY
+      if (grounded() && drag.moved > 6 && !s.talking) {
+        const set = getSettings()
+        const yaw = -dx * 0.0052 * set.turnSpeed, tip = dy * 0.0032 * set.turnSpeed * (set.invertY ? -1 : 1)
+        if (s.mode === 'tower') { tower.yaw += yaw; tower.tip = Math.min(0.7, Math.max(-0.8, tower.tip + tip)) }
+        else { walk.turn(yaw); pitch = Math.min(1, Math.max(0, pitch + tip)) }
+      }
+    } else if (e.target === canvas && e.pointerType === 'mouse' && ++look % 4 === 0) {
+      canvas.style.cursor = probe(e.clientX, e.clientY) ? 'pointer' : grounded() ? 'grab' : ''
+    }
+  }
+  const onUp = (e: PointerEvent) => {
+    const tap = drag && drag.moved < 7
+    drag = null
+    if (!tap || e.target !== canvas || s.veil || s.talking || s.exhibit || s.contact) return
+    const hit = probe(e.clientX, e.clientY)
+    if (room) {
+      const spot = hit && owner(hit.object)
+      if (spot?.action.type === 'play') return run(spot, hit!)
+      if (spot) {
+        spot.position(v)
+        if (Math.hypot(v.x - at.x, v.z - at.z) < spot.reach) return run(spot)
+        aim = { x: v.x, z: v.z, near: spot.reach * 0.8, then: () => run(spot) }
+        return
+      }
+      const floor = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v)
+      if (floor) aim = { x: v.x, z: v.z, near: 0.03 }
+      return
+    }
+    const earth = s.mode === 'walk' || s.mode === 'sail' ? ray.intersectObject(land, false)[0] : null
+    // 海面比海底高，點到水就以水面為準
+    const water = earth && ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), SEA), v) ? v.clone() : null
+    const wetHit = !!water && !!earth && water.distanceTo(ray.ray.origin) < earth.distance - 0.004
+    const spot = hit && (!earth || hit.distance < earth.distance + 0.12) ? owner(hit.object) : null
+    if (spot) {
+      if (!spot.reach || spot.action.type === 'play' || s.mode !== 'walk') return run(spot, hit!)
+      spot.position(v)
+      if (v.distanceTo(u.copy(w.up).multiplyScalar(walk.radius)) < spot.reach) return run(spot)
+      const there = v.clone().normalize()
+      if (!travel(there, () => run(spot), (spot.reach * 0.6) / R)) walk.goTo(there, (spot.reach * 0.72) / R, () => run(spot))
+      return
+    }
+    if (!earth) return
+    endPet()
+    v.copy(wetHit ? water! : earth.point).normalize()
+    const near = v.clone()
+    if (s.mode === 'walk' && walk.open(near) && near.angleTo(w.up) < 0.16) { cancel(); walk.goTo(near) }
+    else if (!travel(near)) return
+    v.copy(near)
+    ring.position.copy(v).multiplyScalar(Math.max(SEA + 0.01, ground.radius(v)) + 0.008)
+    ring.quaternion.setFromUnitVectors(u.set(0, 1, 0), v)
+    gsap.fromTo(ring.scale, { x: 1.7, y: 1.7, z: 1.7 }, { x: 0.7, y: 0.7, z: 0.7, duration: 0.7, ease: 'power2.out', overwrite: true })
+    gsap.fromTo(ring.material, { opacity: 0.95 }, { opacity: 0, duration: 0.9, ease: 'power1.in', overwrite: true })
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (!grounded() || e.metaKey || e.ctrlKey || e.altKey) return
+    const typing = (e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')
+    if (typing || s.talking || s.exhibit || s.contact) return held.clear()
+    const k = nameOf(e.code)
+    if (e.type === 'keyup') return void (k && held.delete(k))
+    if (k === 'run') held.add(k)
+    else if (k && axis[k]) { held.add(k); e.preventDefault() }
+    else if (e.repeat) return
+    else if (k === 'map' || k === 'menu') onKeyName(k)
+    else if ((k === 'act' || e.code === 'Enter') && !(e.target as HTMLElement).closest?.('button, a')) { e.preventDefault(); act() }
+  }
+  const blur = () => held.clear()
+
+  const quality = createQuality(renderer, sun, (ratio) => {
+    renderer.setPixelRatio(ratio)
+    renderer.setSize(innerWidth, innerHeight, false)
+  })
+  const resize = () => {
+    quality.use()
+    camera.aspect = innerWidth / innerHeight
+    room?.frameFor(camera.aspect)
+  }
+
+  // ── 每一格 ──
+  const tick = (_: number, ms: number) => {
+    if (document.hidden) return
+    if (!s.ready) return
+    quality.frame(ms)
+    const dt = Math.min(ms, 50) / 1000
+    if (!still) time += dt
+    orbit.stage += (goalStage - orbit.stage) * (still ? 1 : 1 - Math.exp(-dt * 4.2))
+    const frame = orbitFrame(orbit.stage, orbit.zoom, camera.aspect)
+    const hello = 1 - orbit.intro
+    const onGround = grounded()
+
+    lean.lerp(pointer, 1 - Math.exp(-dt * 3))
+    const calm = frame.scale > 1.3 ? 0.35 : 1
+    extra.setFromEuler(euler.set(-lean.y * 0.12 * calm, lean.x * 0.22 * calm - hello * 2.6 + (orbit.stage < 0.5 ? Math.sin(time * 0.16) * 0.12 : 0), 0))
+    orbitQ.copy(extra).multiply(frame.q)
+    orbitP.copy(frame.pos)
+    orbitP.y -= hello * 3
+    const size = frame.scale * (1 - hello * 0.45)
+    // 在太空時移動的是星球；降落後星球歸位不動，改成移動鏡頭。兩者換算後畫面完全相同
+    inv.compose(orbitP, orbitQ, v.setScalar(size)).invert()
+    orbitPose.pos.set(0, 0, 16).applyMatrix4(inv)
+    orbitPose.q.copy(orbitQ).invert()
+    orbitPose.fov = 30
+
+    if (onGround) {
+      planet.position.set(0, 0, 0)
+      planet.quaternion.identity()
+      planet.scale.setScalar(1)
+      let x = stick.x, y = stick.y
+      for (const k of held) { x += axis[k]?.[0] ?? 0; y += axis[k]?.[1] ?? 0 }
+      // 搖桿推到底也會跑；自動前往時路遠就用跑的
+      running = held.has('run') || Math.hypot(stick.x, stick.y) > 0.97 || (s.going && legs.length > 0 && w.up.angleTo(legs[0].points[legs[0].points.length - 1]) > 0.22)
+      const far = Math.max(1, Math.hypot(x, y))
+      const free = (s.mode === 'walk' || s.mode === 'sail') && !s.talking && !s.exhibit && !s.contact && !s.veil
+      input.x = free ? x / far : 0
+      input.y = free ? y / far : 0
+      if (Math.hypot(input.x, input.y) > 0.12) { cancel(); endPet() }
+      if (petLeft > 0 && (petLeft -= dt) <= 0) endPet()
+      if (s.going && s.mode === 'sail') helm()
+      if (room) {
+        const open = !s.exhibit && !s.veil
+        input.x = open ? x / far : 0
+        input.y = open ? y / far : 0
+        // 站在塔頂時往後退就是下樓
+        if (climb.t === 1 && !climb.busy && input.y < -0.5) goStairs(false)
+        const high = climb.t > 0 || climb.busy
+        if (high && room.stairs) {
+          at.turn = room.stairs.path(climb.t, v)
+          at.x = v.x
+          at.z = v.z
+          at.speed = climb.busy ? 0.3 : 0
+          room.setLevel?.(climb.t)
+        } else roam(room, dt)
+        traveller.root.position.set(at.x, high ? v.y : 0, at.z)
+        traveller.root.quaternion.setFromAxisAngle(u.set(0, 1, 0), at.turn)
+        traveller.update(dt, time, { speed: climb.busy ? at.speed : at.real })
+        f.dt = dt; f.time = time; f.night = clock.read().night; f.mode = s.mode; f.talking = null
+        // 室內沒有大氣，也不需要透開遮擋
+        live.uCore.value.set(0, 0, -1e6)
+        live.uWho.value.w = 0
+        room.update(f)
+        const p = s.exhibit || s.veil || climb.busy ? null : nearest()
+        s.prompt = p ? { id: p.id, label: p.label } : null
+        if (at.speed > 0.1) s.moved = true
+        ear.mode = 'inside'; ear.room = s.room; ear.night = f.night; ear.rain = weather.state.rain; ear.height = 0; ear.seaNear = 0
+        sound.scene(ear)
+        if ((climb.busy || at.real > 0.08) && (paces += at.speed * dt) > 0.09) { paces = 0; sound.step('wood') }
+        tell()
+        return renderer.render(room.scene, room.view)
+      }
+      if (s.mode === 'walk') {
+        for (const c of crowd) {
+          if (c.id === 'cat') residents.petting.position(c.dir)
+          else residents.positionOf(c.id, c.dir)
+          c.dir.normalize()
+        }
+        // 摸貓時要靠過去，暫時不擋
+        crowd[crowd.length - 1].radius = petGoing ? -1 : 0.006
+        // 有人走過來，或開始聊天時站太近，就自己往後退
+        for (const c of crowd) {
+          const room_ = c.id === s.talking ? 0.06 : c.radius + 0.011
+          const gap = w.up.angleTo(c.dir)
+          if (c.radius > 0 && gap < room_ - 0.0005) { walk.nudge(c.dir, Math.min(room_ - gap, dt * (c.id === s.talking ? 0.07 : 0.2))); backing = 0.12 }
+        }
+        backing = Math.max(0, backing - dt)
+      }
+      if (s.mode === 'tower') {
+        const open = !s.veil && !s.contact
+        const push = open ? x / far : 0
+        tower.a += push * dt * 1.1
+        tower.yaw *= push ? Math.exp(-dt * 2) : 1
+        const top = balcony(tower.a, v).clone()
+        u.copy(sites.home.dir)
+        const out_ = east.copy(top).sub(balcony(tower.a + Math.PI, v)).normalize()
+        const face = tower.yaw
+        out_.applyAxisAngle(u, face)
+        want.pos.copy(top).addScaledVector(u, 0.152)
+        // 視線略低於水平，讓海平線落在畫面中上方
+        // 星球小、塔又高，海平線在水平線下方很多，視線要跟著壓低
+        const dip = Math.acos(R / want.pos.length()) - 0.17 + tower.tip * 0.7
+        v.copy(want.pos).addScaledVector(out_, Math.cos(dip)).addScaledVector(u, -Math.sin(dip))
+        mtx.lookAt(want.pos, v, u)
+        want.q.setFromRotationMatrix(mtx)
+        want.fov = camera.aspect < 1 ? 68 : 54
+      } else if (s.mode === 'sail') {
+        sailing.update(w, input, f)
+        walk.look.lerp(w.forward, 1 - Math.exp(-dt * 1.6))
+        flatten(walk.look, w.up)
+      } else walk.update(input, dt, running)
+      if (!s.moved && w.speed > 0.1) s.moved = true
+
+      const base = s.mode === 'sail' ? SEA : walk.radius
+      traveller.root.position.copy(w.up).multiplyScalar(base + flight.high)
+      mtx.makeBasis(v.crossVectors(w.up, w.forward), w.up, w.forward)
+      traveller.root.quaternion.setFromRotationMatrix(mtx)
+      traveller.update(dt, time, { hanging: balloon.root.visible, speed: flight.high ? 0 : Math.max(s.mode === 'walk' ? walk.pace : w.speed, backing > 0 ? 0.2 : 0), talking: !!s.talking, sitting: s.mode === 'sail' })
+
+      if (s.mode !== 'tower') {
+      if (s.mode === 'sail') {
+        sailing.seat.updateWorldMatrix(true, false)
+        sailing.seat.matrixWorld.decompose(traveller.root.position, traveller.root.quaternion, v)
+      }
+      const shot: Shot = s.talking || s.petting ? shots.talk : s.mode === 'sail' ? shots.sail : shots.walk
+      if (s.talking) residents.positionOf(s.talking, focus)
+      behind(want, w.up, walk.look, base, shot, pitch, camera.aspect, ground, s.talking || s.petting ? focus : null)
+      }
+      if (flight.k < 1) {
+        blend(cam, orbitPose, want, flight.k)
+      } else {
+        // 換鏡位時慢慢移過去，走路時緊緊跟著
+        tight += (1 - tight) * (1 - Math.exp(-dt * (s.talking ? 0.4 : 1.1)))
+        const k = still ? 1 : 1 - Math.exp(-dt * (2.6 + tight * 13))
+        cam.pos.lerp(want.pos, k)
+        cam.q.slerp(want.q, k)
+        cam.fov += (want.fov - cam.fov) * k
+      }
+      camera.position.copy(cam.pos)
+      camera.quaternion.copy(cam.q)
+      camera.fov = cam.fov
+      camera.near = 0.02
+    } else {
+      planet.position.copy(orbitP)
+      planet.quaternion.copy(orbitQ)
+      planet.scale.setScalar(size)
+      camera.position.set(0, 0, 16)
+      camera.quaternion.identity()
+      camera.fov = 30
+      camera.near = 0.1
+    }
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    planet.updateMatrixWorld()
+
+    // ── 光 ──
+    const k = onGround ? flight.k : 0
+    const day = clock.read()
+    // 星球很小，但全島共用台北的時間：光的方向以腳下的地面為準
+    v.set(0, 1, 0).applyQuaternion(orbitPose.q)
+    if (onGround) skyUp.copy(v).lerp(w.up, k).normalize()
+    else skyUp.set(0, 1, 0)
+    if (onGround) skyEast.set(1, 0, 0).applyQuaternion(orbitPose.q).lerp(east.crossVectors(u.set(0, 1, 0), w.up).normalize(), k)
+    else skyEast.set(1, 0, 0)
+    skyEast.addScaledVector(skyUp, -skyEast.dot(skyUp)).normalize()
+    // 星球在畫面上的圓；站在地上時改用地平線
+    const D = v.copy(planet.position).sub(camera.position).length()
+    const half = Math.tan((camera.fov * Math.PI) / 360)
+    const rr = R * 1.04 * planet.scale.x
+    v.copy(planet.position).applyMatrix4(camera.matrixWorldInverse)
+    if (v.z < -0.2 && D > rr * 1.05) {
+      disc.x = v.x / -v.z / half / camera.aspect
+      disc.y = v.y / -v.z / half
+      disc.r = rr / Math.sqrt(D * D - rr * rr) / half
+    }
+    let horizon = -2
+    if (k > 0) {
+      const dip = Math.acos(Math.min(1, R / D))
+      u.set(0, 0, -1).applyQuaternion(camera.quaternion)
+      const flat = Math.asin(THREE.MathUtils.clamp(u.dot(v.copy(camera.position).normalize()), -1, 1))
+      horizon = THREE.MathUtils.lerp(-2, Math.max(-1.25, Math.tan(-dip - flat) / half), Math.min(1, Math.max(0, k * 2 - 1)))
+    }
+    const wx = weather.state
+    sky.update({ camera, day, up: skyUp, east: skyEast, horizon, planet: disc, cloud: wx.cloud, flash: wx.flash, time, still })
+    sun.color.copy(day.sun)
+    sun.intensity = day.power * (1 - wx.cloud * 0.6) + wx.flash * 2.4
+    sun.target.position.copy(planet.position)
+    if (onGround) sun.target.position.copy(w.up).multiplyScalar(walk.radius * k)
+    sky.sunVector(sun.position).multiplyScalar(18).add(sun.target.position)
+    const reach = onGround ? THREE.MathUtils.lerp(R * 1.5, 1.7, k) : R * 1.5 * frame.scale
+    const sc = sun.shadow.camera
+    sc.left = sc.bottom = -reach
+    sc.right = sc.top = reach
+    sc.near = 1
+    sc.far = 40
+    sc.updateProjectionMatrix()
+    sun.shadow.normalBias = onGround ? 0.012 : 0.03
+    hemi.color.copy(day.top).lerp(day.low, 0.35)
+    hemi.groundColor.copy(day.ground)
+    hemi.intensity = day.fill * (1 - wx.cloud * 0.18) + wx.flash * 1.2
+    s.dark = day.dark
+    s.minutes = Math.floor(day.minutes)
+    s.label = day.label
+
+    live.uTime.value = time
+    live.uNight.value = day.night
+    live.uCore.value.copy(planet.position).applyMatrix4(camera.matrixWorldInverse)
+    live.uAir.value.copy(day.low)
+    v.copy(traveller.root.position).addScaledVector(w.up, 0.07)
+    if (s.talking || s.petting) v.lerp(u.copy(focus).addScaledVector(w.up, 0.07), 0.5)
+    v.applyMatrix4(camera.matrixWorldInverse)
+    live.uWho.value.set(v.x, v.y, v.z, flight.k < 0.98 ? 0 : s.talking || s.petting ? 0.3 : s.mode === 'walk' || s.mode === 'sail' ? 0.17 : 0)
+
+    active *= Math.exp(-dt * 0.45)
+    const t: Tick = { dt, time, still, stage: orbit.stage, zoom: orbit.zoom, ground: onGround ? 1 : 0, frame, planet, camera, pointer, active }
+    landmarks.update(t)
+    reactions.update(f)
+    birds.update(t)
+    if (onGround) birds.mesh.visible = false
+    f.dt = dt; f.time = time; f.night = clock.read().night; f.mode = s.mode; f.talking = s.talking
+    residents.update(f)
+    sea.setClear(k)
+    ocean.visible = k < 0.999
+    sea.update(f)
+    weather.update(f)
+    if (balloon.root.visible) {
+      balloon.root.position.copy(traveller.root.position)
+      balloon.root.quaternion.copy(traveller.root.quaternion)
+      balloon.update(dt, time)
+    }
+    ear.mode = s.mode; ear.room = s.room; ear.night = day.night; ear.rain = wx.rain
+    ear.height = onGround ? 1 - k : 1
+    ear.seaNear = onGround ? Math.max(0, 1 - (walk.radius - SEA) / 0.12) : 0.25
+    sound.scene(ear)
+    if (s.mode === 'walk' && residents.petting.position(v).distanceTo(traveller.root.position) < 0.9) sound.nearCat()
+    if (onGround && w.speed > 0.08 && s.mode === 'walk' && (paces += w.speed * dt) > 0.105) {
+      paces = 0
+      sound.step(walk.radius < SEA + 0.045 ? 'sand' : 'grass')
+    }
+
+    if ((s.mode === 'walk' || s.mode === 'sail') && !s.talking && !s.veil) {
+      const p = nearest()
+      s.prompt = p ? { id: p.id, label: p.label } : null
+    }
+    tell()
+
+    const show = onGround ? 0 : Math.max(0, 1 - Math.abs(orbit.stage - 2) * 3.2) * (1 - orbit.zoom)
+    const pinSites = [sites.project, sites.slotA, sites.slotB], pinLift = [0.98, 0.72, 0.72]
+    pins().forEach((el, i) => {
+      if (!el) return
+      // 太空頁只標示得下三塊地，其餘的到星球上看
+      if (!pinSites[i]) { el.style.visibility = 'hidden'; return }
+      v.copy(pinSites[i].dir).multiplyScalar(surface(pinSites[i].dir) + pinLift[i]).applyMatrix4(planet.matrixWorld).project(camera)
+      el.style.transform = `translate(-50%, -100%) translate(${((v.x + 1) / 2) * innerWidth}px, ${((1 - v.y) / 2) * innerHeight}px)`
+      el.style.opacity = String(show)
+      el.style.visibility = show > 0.05 ? 'visible' : 'hidden'
+    })
+    renderer.render(scene, camera)
+  }
+
+  quality.apply()
+  resize()
+  addEventListener('resize', resize)
+  addEventListener('blur', blur)
+  addEventListener('keydown', onKey)
+  addEventListener('keyup', onKey)
+  canvas.addEventListener('pointerdown', onDown)
+  addEventListener('pointermove', onMove, { passive: true })
+  addEventListener('pointerup', onUp)
+  const mix = () => { const q = getSettings(); sound.set({ on: q.sound, master: q.master, music: q.music, nature: q.nature, effects: q.effects }) }
+  const hush = onSettings(mix)
+  mix()
+  // 趁空檔先把路網準備好，第一次點遠處才不會停頓
+  const idle = window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500))
+  idle(() => nav.prepare(), { timeout: 6000 })
+  let gone = false
+  const start = () => {
+    if (gone || s.ready) return
+    set({ ready: true })
+    if (!still) gsap.to(orbit, { intro: 1, duration: 2.4, ease: 'expo.out', delay: 0.1 })
+  }
+  // 先算一次每個物件的位置與天色，再到背景編譯；最久等 8 秒
+  planet.updateMatrixWorld(true)
+  renderer.compileAsync(scene, camera).then(start, start)
+  later(8000, start)
+  gsap.ticker.add(tick)
+  tell()
+
+  if (import.meta.env.DEV || location.search.includes('debug')) Object.assign(window, { __world: { crowd, residents, s, walk, spots, run, at, clock, weather, travel, legs: () => legs, land: land_, renderer, scene, planet } })
+  return {
+    setStage: (n: number) => { goalStage = n },
+    zoom(on: boolean) {
+      gsap.to(orbit, { zoom: on ? 1 : 0, duration: still ? 0 : 1.5, ease: 'expo.inOut', overwrite: 'auto' })
+    },
+    land: land_,
+    leave,
+    act,
+    setInput(x: number, y: number) { stick.x = x; stick.y = y },
+    endTalk,
+    /** 撥動時鐘，null 是回到現在 */
+    setClock(minutes: number | null) {
+      const now = (s.minutes - clock.offset + 2880) % 1440
+      clock.setOffset(minutes === null ? 0 : minutes - now)
+    },
+    setWeather: weather.set,
+    get fps() { return quality.fps },
+    travelTo(id: string) {
+      const p = spots.find((x) => x.id === id || x.id === `door-${id}`)
+      if (!p || (s.mode !== 'walk' && s.mode !== 'sail')) return false
+      return travel(p.position(v).clone().normalize(), () => run(p), (p.reach * 0.6) / R)
+    },
+    voice: sound.voice,
+    openContact: () => set({ contact: true, talking: null }),
+    closePanel: () => set({ exhibit: null, contact: false }),
+    /** 從地圖直接過去：居民 id 或房間 id */
+    go(id: string) {
+      const who = people.find((p) => p.id === id)
+      through(who ? `去找${who.name}` : '出發', () => {
+        if (s.mode === 'orbit') { gsap.killTweensOf(flight); flight.k = 1; flight.high = 0 }
+        if (s.mode === 'inside') exitRoom()
+        if (s.mode === 'sail') sailing.leave()
+        const spot = spots.find((p) => p.id === id || p.id === `door-${id}`)
+        if (!spot) return
+        spot.position(focus)
+        const d = focus.clone().normalize()
+        // 站在對方面前，不要踩在身上或卡進牆裡
+        const e = new THREE.Vector3(0, 1, 0).cross(d).normalize(), n = new THREE.Vector3().crossVectors(d, e)
+        let at = d
+        for (let a = 0; a < 6.3; a += 0.35) {
+          const c = d.clone().addScaledVector(n, -0.075 * Math.cos(a)).addScaledVector(e, 0.075 * Math.sin(a)).normalize()
+          if (walk.open(c) && solids.every((b) => c.angleTo(b.dir) > b.radius + 0.014)) { at = c; break }
+        }
+        putAt(at, d)
+        set({ mode: 'walk', talking: null, exhibit: null, contact: false })
+        behind(cam, w.up, walk.look, walk.radius, shots.walk, pitch, camera.aspect, ground)
+        tight = 1
+      })
+    },
+    dispose() {
+      gone = true
+      gsap.ticker.remove(tick)
+      timers.forEach(clearTimeout)
+      gsap.killTweensOf([orbit, flight, ring.scale, ring.material])
+      built.forEach((r) => r.dispose())
+      quality.dispose()
+      hush()
+      sound.dispose()
+      sky.dispose()
+      removeEventListener('resize', resize)
+      removeEventListener('blur', blur)
+      removeEventListener('keydown', onKey)
+      removeEventListener('keyup', onKey)
+      canvas.removeEventListener('pointerdown', onDown)
+      removeEventListener('pointermove', onMove)
+      removeEventListener('pointerup', onUp)
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh
+        m.geometry?.dispose()
+        ;([] as THREE.Material[]).concat(m.material ?? []).forEach((x) => x.dispose())
+      })
+      renderer.dispose()
+    },
+  }
+}
