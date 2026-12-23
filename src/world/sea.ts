@@ -527,6 +527,8 @@ export interface Sea extends Part {
   depth: (dir: V3) => number
   /** 0 看不見（用不透明的海），1 是清澈的水 */
   setClear: (amount: number) => void
+  /** 鯨魚要浮上來卻被船擋住時，回傳牠的方向，船該讓開；否則是 null */
+  readonly makeWay: V3 | null
   /** 水面濺起水花：power 1 約是一條魚 */
   splash: (dir: V3, power: number) => void
   /** 目前的海水時間，海浪公式用 */
@@ -893,7 +895,12 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
     pick: picker('whale'),
     /** 浮出水面的時間軸，-1 是潛在水裡 */
     show: -1, rest: 7, blown: false, trail: 0, high: -0.12, pitch: 0, wanted: 0,
+    /** 有人請牠噴水：船在附近也不躲，只要不會碰到就浮上來 */
+    asked: false,
+    /** 想浮上來，但船離得太近 */
+    squeezed: false,
   }
+  root.userData.whale = whale
   const offWhale = (d: V3) => rod(d, whale.dir, whale.fwd, 0.056, 0.048) - 0.05
 
   // ── 海床：海草、珊瑚、海星
@@ -1181,7 +1188,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
   spots.push({
     id: 'whale', label: '請鯨魚噴水', reach: 1.1, pick: [whale.pick], modes: ['walk', 'sail'],
     position: (out) => out.copy(whale.dir).multiplyScalar(SEA),
-    action: { type: 'play', run: () => { if (whale.show < 0) whale.wanted = 8; else if (whale.blown && whale.show < 3.4) spout() } },
+    action: { type: 'play', run: () => { if (whale.show < 0) { whale.wanted = 14; whale.asked = true; ring(a.copy(whale.dir), 0.12, 0, 1.4) } else if (whale.blown && whale.show < 3.4) spout() } },
   })
   spots.push({
     id: 'turtle', label: '和海龜打招呼', reach: 0.5, pick: [turtle.pick], modes: ['walk', 'sail'],
@@ -1191,9 +1198,9 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
   const spout = () => {
     a.copy(whale.dir).addScaledVector(whale.fwd, 0.045).normalize()
     const from = SEA + 0.055 + whale.high
-    for (let i = 0; i < (still ? 14 : 54); i++) {
-      const t = i / 54
-      drop(a, from, 0.62 + rand() * 0.24 - t * 0.1, 0.03 + rand() * 0.11, 0.0055 + rand() * 0.006, t * 0.55)
+    for (let i = 0; i < (still ? 16 : 84); i++) {
+      const t = i / 84
+      drop(a, from, 0.8 + rand() * 0.28 - t * 0.12, 0.025 + rand() * 0.12, 0.0095 + rand() * 0.009, t * 0.8)
     }
   }
 
@@ -1362,18 +1369,25 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
     w.mesh.visible = w.dir.angleTo(visitor) < (SIGHT * 1.5) / R + 0.1
     if (!w.mesh.visible) return
     // 船靠近：潛到船底下
-    const gap = offBoat(w.dir) - WHALE
-    const duck = gap < 0.06 + (hull.speed * 0.8) / R
+    // 平常用外接圓離得遠遠的；有人請牠噴水時，改用頭、身、尾實際的距離
+    let gap = offBoat(w.dir) - WHALE
+    if (w.asked) {
+      gap = 9
+      for (const k of [-0.095, -0.05, 0, 0.05, 0.085]) gap = Math.min(gap, offBoat(probe.copy(w.dir).addScaledVector(w.fwd, k).normalize()) - (k < -0.06 ? 0.03 : 0.05))
+    }
+    const duck = gap < (w.asked ? 0.004 + (hull.speed * 0.2) / R : 0.06 + (hull.speed * 0.8) / R)
     // 想浮上來但船就在頭上：先游開一點
-    const crowded = w.wanted > 0 && gap < 0.14
+    const crowded = (w.wanted > 0 || (w.asked && !w.blown)) && gap < (w.asked ? 0.03 : 0.14)
     if (crowded) lure.copy(w.dir).multiplyScalar(2).sub(hull.dir).normalize().lerp(w.home, 0.35).normalize()
-    roam(w, dt, phase, crowded ? lure : null, still ? 0.02 : crowded ? 0.2 : 0.1, whaleRoom)
+    w.squeezed = w.asked && !w.blown && gap < 0.045
+    roam(w, dt, phase, crowded ? lure : null, still ? 0.02 : crowded ? (w.asked ? 0.42 : 0.2) : 0.1, whaleRoom)
     // 絕不離開深水區
     const far = w.dir.distanceTo(w.home)
     if (far > BASIN) w.dir.lerp(w.home, 1 - BASIN / far).normalize()
     w.rest -= dt
     w.wanted = Math.max(0, w.wanted - dt)
-    if (w.show < 0 && !duck && gap > 0.1 && (w.wanted > 0 || (w.rest < 0 && !still))) { w.show = 0; w.blown = false; w.wanted = 0 }
+    if (w.show < 0 && w.wanted === 0) w.asked = false
+    if (w.show < 0 && !duck && gap > (w.asked ? 0.012 : 0.1) && (w.wanted > 0 || (w.rest < 0 && !still))) { w.show = 0; w.blown = false; w.wanted = 0 }
     let high = still ? -0.09 : -0.12, pitch = 0, curl = 0, flip = 0
     if (w.show >= 0) {
       const t = (w.show += dt)
@@ -1388,7 +1402,15 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
         if (t > 1 && t < 5.4 && w.trail < 0) { w.trail = 0.34; ring(a.copy(w.dir).addScaledVector(w.fwd, t < 3.6 ? 0.03 : -0.05).normalize(), 0.17, 0, 1.7) }
       }
       if (t > 1.85 && !w.blown) { w.blown = true; w.high = high; spout(); splash(w.dir, 1) }
-      if (t > 7.3 || duck) { w.show = -1; w.rest = 15 + rand() * 12; w.blown = false }
+      if (t > 7.3 || duck) {
+        // 還沒噴就被船逼下去：不算完成，等有空間再浮上來
+        const again = w.asked && !w.blown
+        w.show = -1
+        w.wanted = again ? 8 : 0
+        w.asked = again
+        w.rest = 15 + rand() * 12
+        w.blown = false
+      }
     }
     const fast = Math.min(1, dt * (duck ? 10 : 12))
     if (duck) { high = -0.2; pitch = curl = flip = 0 }
@@ -1546,6 +1568,7 @@ export function createSea(ground: Ground, land: THREE.Mesh = createLand()): Sea 
     depth: column,
     follow: (fn) => { followers.push(fn) },
     get time() { return phase },
+    get makeWay() { return whale.squeezed ? whale.dir : null },
     setClear(amount) {
       clear = Math.min(1, Math.max(0, amount))
       tide.uClear.value = clear

@@ -377,6 +377,7 @@ export function createWorld(
     set({ talking: null })
     tight = 0
   }
+  let gaze: Spot | null = null, gazing = 0
   let petLeft = 0, petGoing = false
   const startPet = () => {
     const pet = residents.petting
@@ -465,7 +466,11 @@ export function createWorld(
     const a = spot.action
     if (room && (a.type === 'read' || a.type === 'leave')) room.nudge(spot.id)
     if (a.type === 'read') sound.play('page')
-    if (a.type === 'play') a.run(hit)
+    if (a.type === 'play') {
+      a.run(hit)
+      // 海裡的動物反應要幾秒，鏡頭轉過去才看得到
+      if (spot.reach > 0.45 && (s.mode === 'walk' || s.mode === 'sail')) { gaze = spot; gazing = spot.id === 'whale' ? 6.5 : 3.5 }
+    }
     else if (a.type === 'talk') {
       walk.stop()
       residents.positionOf(a.resident, focus)
@@ -675,7 +680,7 @@ export function createWorld(
       const free = (s.mode === 'walk' || s.mode === 'sail') && !s.talking && !s.exhibit && !s.contact && !s.veil
       input.x = free ? x / far : 0
       input.y = free ? y / far : 0
-      if (Math.hypot(input.x, input.y) > 0.12) { cancel(); endPet() }
+      if (Math.hypot(input.x, input.y) > 0.12) { cancel(); endPet(); if (s.mode === 'walk') gazing = 0 }
       if (petLeft > 0 && (petLeft -= dt) <= 0) endPet()
       if (s.going && s.mode === 'sail') helm()
       if (room) {
@@ -744,10 +749,23 @@ export function createWorld(
         want.q.setFromRotationMatrix(mtx)
         want.fov = camera.aspect < 1 ? 68 : 54
       } else if (s.mode === 'sail') {
+        const swell_ = sea.makeWay
+        if (swell_) {
+          // 鯨魚浮上來的水波把船推開；岸邊水淺就不推
+          v.copy(w.up).addScaledVector(u.copy(w.up).sub(swell_).normalize(), dt * 0.085).normalize()
+          if (sea.depth(v) > 0.06) { w.up.copy(v); flatten(w.forward, w.up) }
+        }
         sailing.update(w, input, f)
         walk.look.lerp(w.forward, 1 - Math.exp(-dt * 1.6))
         flatten(walk.look, w.up)
       } else walk.update(input, dt, running)
+      if (gaze && gazing > 0) {
+        gazing -= dt
+        flatten(gaze.position(v).sub(u.copy(w.up).multiplyScalar(walk.radius)), w.up)
+        if (walk.look.dot(v) < -0.97) walk.turn(0.1)
+        walk.look.lerp(v, 1 - Math.exp(-dt * 3.4))
+        flatten(walk.look, w.up)
+      }
       if (!s.moved && w.speed > 0.1) s.moved = true
 
       const base = s.mode === 'sail' ? SEA : walk.radius
@@ -925,7 +943,7 @@ export function createWorld(
   gsap.ticker.add(tick)
   tell()
 
-  if (import.meta.env.DEV || location.search.includes('debug')) Object.assign(window, { __world: { crowd, residents, s, walk, spots, run, at, clock, weather, travel, legs: () => legs, land: land_, renderer, scene, planet } })
+  if (import.meta.env.DEV || location.search.includes('debug')) Object.assign(window, { __world: { sea, sailing, crowd, residents, s, walk, spots, run, at, clock, weather, travel, legs: () => legs, land: land_, renderer, scene, planet } })
   return {
     setStage: (n: number) => { goalStage = n },
     zoom(on: boolean) {

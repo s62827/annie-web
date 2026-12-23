@@ -6,7 +6,7 @@ export type Pose = { pos: THREE.Vector3; q: THREE.Quaternion; fov: number }
 export const newPose = (): Pose => ({ pos: new THREE.Vector3(), q: new THREE.Quaternion(), fov: 30 })
 
 const m = new THREE.Matrix4(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), t = new THREE.Vector3()
-const qa = new THREE.Quaternion()
+const qa = new THREE.Quaternion(), foot = new THREE.Vector3()
 
 export type Shot = { dist: number; height: number; ahead: number; fov: number }
 export const shots = {
@@ -41,13 +41,15 @@ export function behind(
   if (out.pos.length() < floor) out.pos.copy(c).multiplyScalar(floor)
   // 鏡頭和人之間有山坡擋著時，把鏡頭抬高到剛好看得見
   let lift_ = 0
-  for (let i = 1; i < 8; i++) {
-    const k = i / 9
-    c.lerpVectors(out.pos, t, k)
+  foot.copy(up).multiplyScalar(radius + 0.03)
+  for (let i = 0; i < 12; i++) {
+    const k = i / 13
+    // 看得到腳（或船身）才算沒被擋住，只看得到頭不夠
+    c.lerpVectors(out.pos, foot, k)
     const high = c.length()
-    lift_ = Math.max(lift_, (ground.radius(c.divideScalar(high)) + 0.035 - high) / (1 - k))
+    lift_ = Math.max(lift_, (ground.radius(c.divideScalar(high)) + 0.075 * (1 - k * 0.6) - high) / (1 - k))
   }
-  if (lift_ > 0) out.pos.addScaledVector(up, Math.min(lift_, 1.1))
+  if (lift_ > 0) out.pos.addScaledVector(up, Math.min(lift_, 1.6))
   m.lookAt(out.pos, t, up)
   out.q.setFromRotationMatrix(m)
   out.fov = shot.fov * (aspect < 1 ? 1.18 : 1)
