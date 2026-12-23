@@ -130,7 +130,8 @@ async function pullGitHub(old) {
     // 換過帳號時，上次的內容是別人的，不能沿用
     const same = old.github.user.toLowerCase() === user.toLowerCase() && old.github.pulledAt
     console.warn(`沒有讀到 GitHub 專案：${e.message}${same ? `保留 ${when(old.github.pulledAt)} 的 ${old.github.projects.length} 個專案。` : '也沒有上次的內容可用。'}`)
-    if (strict) throw new Error('CONTENT_STRICT=1，停止建置，線上版本維持不變。')
+    // 有上次的內容就沿用，不要因為 GitHub 的查詢次數用完而擋住整個建置；完全沒有內容時才停下來
+    if (strict && !same) throw new Error('CONTENT_STRICT=1，停止建置，線上版本維持不變。')
     return same ? null : { user: '', projects: [] }
   }
 }
